@@ -1,6 +1,6 @@
 {
   "name": "@opengoat/core",
-  "version": "2026.2.23",
+  "version": "2026.2.24",
   "description": "OpenGoat core organization runtime and OpenClaw adapters",
   "repository": {
     "type": "git",
