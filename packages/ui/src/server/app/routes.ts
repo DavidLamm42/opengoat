@@ -1,6 +1,10 @@
+import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   DEFAULT_AGENT_ID,
@@ -1094,13 +1098,110 @@ export function registerApiRoutes(
     },
   );
 
-  // #1: Per-agent OpenClaw model selector
+  // #1: Per-agent OpenClaw model selector (backed by live `openclaw models list --json`)
+  let cachedModels: { expiresAt: number; models: string[] } | null = null;
+  let cachedUsageCost: {
+    expiresAt: number;
+    payload: {
+      days: number;
+      totalCost: number;
+      totalTokens: number;
+      todayCost: number;
+      todayTokens: number;
+      updatedAt: number | null;
+    };
+  } | null = null;
+
+  async function resolveLiveOpenClawModels(): Promise<string[]> {
+    if (cachedModels && cachedModels.expiresAt > Date.now()) {
+      return cachedModels.models;
+    }
+    try {
+      const { stdout } = await execFileAsync(
+        "openclaw",
+        ["models", "list", "--json"],
+        { timeout: 8000 },
+      );
+      const parsed = JSON.parse(stdout) as {
+        models?: Array<{ key?: string; available?: boolean }>;
+      };
+      const keys = (parsed.models ?? [])
+        .filter((m) => m.key && m.available !== false)
+        .map((m) => m.key as string);
+      if (keys.length > 0) {
+        cachedModels = { expiresAt: Date.now() + 60_000, models: keys };
+        return keys;
+      }
+    } catch {
+      // Fall back to static presets if OpenClaw CLI is unavailable
+    }
+    return [
+      "anthropic/claude-haiku-5-5",
+      "anthropic/claude-sonnet-5-5",
+      "anthropic/claude-opus-5-5",
+      "anthropic/claude-haiku-4-5",
+      "anthropic/claude-sonnet-4-6",
+    ];
+  }
+
+  app.get("/api/openclaw/usage-cost", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      if (cachedUsageCost && cachedUsageCost.expiresAt > Date.now()) {
+        return cachedUsageCost.payload;
+      }
+      try {
+        const { stdout } = await execFileAsync(
+          "openclaw",
+          ["gateway", "usage-cost", "--json"],
+          { timeout: 8000 },
+        );
+        const parsed = JSON.parse(stdout) as {
+          updatedAt?: number;
+          days?: number;
+          daily?: Array<{
+            date?: string;
+            totalTokens?: number;
+            totalCost?: number;
+          }>;
+        };
+        const daily = Array.isArray(parsed.daily) ? parsed.daily : [];
+        let totalCost = 0;
+        let totalTokens = 0;
+        for (const day of daily) {
+          totalCost += Number(day.totalCost ?? 0);
+          totalTokens += Number(day.totalTokens ?? 0);
+        }
+        const latest = daily[daily.length - 1];
+        const payload = {
+          days: Number(parsed.days ?? daily.length ?? 30),
+          totalCost: Math.round(totalCost * 10000) / 10000,
+          totalTokens,
+          todayCost: Math.round(Number(latest?.totalCost ?? 0) * 10000) / 10000,
+          todayTokens: Number(latest?.totalTokens ?? 0),
+          updatedAt: parsed.updatedAt ?? null,
+        };
+        cachedUsageCost = { expiresAt: Date.now() + 30_000, payload };
+        return payload;
+      } catch {
+        return {
+          days: 30,
+          totalCost: 0,
+          totalTokens: 0,
+          todayCost: 0,
+          todayTokens: 0,
+          updatedAt: null,
+        };
+      }
+    });
+  });
+
   app.get<{ Params: { agentId: string } }>(
     "/api/agents/:agentId/model",
     async (request, reply) => {
       return safeReply(reply, async () => {
         const agentId = request.params.agentId;
         const openclawPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        const liveModels = await resolveLiveOpenClawModels();
         try {
           const raw = JSON.parse(await readFile(openclawPath, "utf8")) as {
             agents?: {
@@ -1118,18 +1219,9 @@ export function registerApiRoutes(
             typeof entryRaw === "string"
               ? entryRaw.split("@")[0]
               : entryRaw?.primary?.split("@")[0] ?? null;
-          const presets = [
-            "anthropic/claude-haiku-5-5",
-            "anthropic/claude-sonnet-5-5",
-            "anthropic/claude-opus-5-5",
-            "anthropic/claude-haiku-4-5",
-            "anthropic/claude-sonnet-4-6",
-            "google/gemini-2.5-flash",
-            "google/gemini-2.5-pro",
-          ];
           const availableModels = Array.from(
             new Set(
-              [defaultModel, agentModel ?? "", ...presets].filter(Boolean),
+              [defaultModel, agentModel ?? "", ...liveModels].filter(Boolean),
             ),
           );
           return { agentId, defaultModel, agentModel, availableModels };
@@ -1138,11 +1230,7 @@ export function registerApiRoutes(
             agentId,
             defaultModel: "",
             agentModel: null,
-            availableModels: [
-              "anthropic/claude-haiku-5-5",
-              "anthropic/claude-sonnet-5-5",
-              "anthropic/claude-opus-5-5",
-            ],
+            availableModels: liveModels,
           };
         }
       });

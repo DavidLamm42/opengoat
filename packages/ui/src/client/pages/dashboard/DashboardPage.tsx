@@ -5469,6 +5469,8 @@ export function DashboardPage(): ReactElement {
                       </div>
                     </section>
 
+                    <OpenClawUsageCostStrip />
+
                     {agents.length >= 2 ? (
                       <OrganizationChartPanel
                         agents={agents}
@@ -7445,6 +7447,51 @@ function decodeEscapedMarkdown(value: string): string {
     .replace(/\\n/g, "\n")
     .replace(/\\r/g, "\n")
     .replace(/\\t/g, "\t");
+}
+
+function OpenClawUsageCostStrip(): ReactElement | null {
+  const [usage, setUsage] = useState<{
+    days: number;
+    totalCost: number;
+    totalTokens: number;
+    todayCost: number;
+    todayTokens: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/openclaw/usage-cost")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!cancelled && typeof data?.totalCost === "number") {
+          setUsage(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!usage) return null;
+
+  return (
+    <Card className="border-border/70 bg-card/70">
+      <CardContent className="flex flex-wrap items-center justify-between gap-4 py-3 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-foreground">
+            OpenClaw Usage ({usage.days}d)
+          </span>
+          <span className="text-muted-foreground">
+            Today: ${usage.todayCost.toFixed(4)} ({usage.todayTokens.toLocaleString()} tok)
+          </span>
+        </div>
+        <div className="font-mono text-foreground">
+          Total: ${usage.totalCost.toFixed(4)} · {usage.totalTokens.toLocaleString()} tokens
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 function formatAssistantReceipt(rawContent: string): {
