@@ -6227,6 +6227,9 @@ function OrganizationChartPanel({
               elementsSelectable={false}
               panOnDrag
               zoomOnScroll
+              onNodeClick={(_event, node) => {
+                onSelectAgent(node.data.agentId);
+              }}
               proOptions={{ hideAttribution: true }}
               onInit={(instance) => {
                 orgChartRef.current = instance;
@@ -6315,7 +6318,7 @@ function OrganizationChartNode({
           data.onSelectAgent(data.agentId);
         }
       }}
-      className="relative w-[260px] cursor-pointer rounded-xl border border-border/80 bg-card/95 px-3 py-3 shadow-sm transition-colors hover:border-primary/60 hover:bg-accent/20"
+      className="nopan nodrag relative w-[260px] cursor-pointer rounded-xl border border-border/80 bg-card/95 px-3 py-3 shadow-sm transition-colors hover:border-primary/60 hover:bg-accent/20"
     >
       <Handle
         type="target"
@@ -6404,7 +6407,7 @@ function OrganizationChartNode({
         </span>
       </div>
 
-      <div className="mt-2 flex items-center gap-1.5 border-t border-border/50 pt-2">
+      <div className="nopan nodrag mt-2 flex items-center gap-1.5 border-t border-border/50 pt-2">
         <button
           type="button"
           onClick={(event) => {
@@ -6431,7 +6434,7 @@ function OrganizationChartNode({
 
       {data.agentId !== DEFAULT_AGENT_ID && data.managerOptions.length > 0 ? (
         <div
-          className="mt-1.5 flex items-center gap-1.5"
+          className="nopan nodrag mt-1.5 flex items-center gap-1.5"
           onClick={(event) => event.stopPropagation()}
         >
           <span className="text-[10px] text-muted-foreground">Reports to:</span>
