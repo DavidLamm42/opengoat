@@ -118,6 +118,67 @@ export function AgentProfilePage({
   const [isSaving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [modelState, setModelState] = useState<{
+    defaultModel: string;
+    agentModel: string | null;
+    availableModels: string[];
+  } | null>(null);
+  const [isSavingModel, setSavingModel] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/agents/${encodeURIComponent(agentId)}/model`)
+      .then((res) => res.json())
+      .then(
+        (data: {
+          defaultModel?: string;
+          agentModel?: string | null;
+          availableModels?: string[];
+        }) => {
+          if (!cancelled) {
+            setModelState({
+              defaultModel: data.defaultModel ?? "",
+              agentModel: data.agentModel ?? null,
+              availableModels: data.availableModels ?? [],
+            });
+          }
+        },
+      )
+      .catch(() => {
+        if (!cancelled) setModelState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId]);
+
+  const handleModelChange = async (value: string) => {
+    setSavingModel(true);
+    try {
+      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/model`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: value }),
+      });
+      const data = (await res.json()) as {
+        agentModel?: string | null;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Unable to update model.");
+      }
+      setModelState((curr) =>
+        curr ? { ...curr, agentModel: data.agentModel ?? null } : curr,
+      );
+      toast.success(data.message ?? "Updated model.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to update model.");
+    } finally {
+      setSavingModel(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     setLoadingProfile(true);
@@ -633,6 +694,35 @@ export function AgentProfilePage({
                   </Select>
                 </div>
 
+                {modelState ? (
+                  <div className="space-y-1.5">
+                    <label className="text-xs uppercase tracking-wide text-muted-foreground">
+                      Model Override
+                    </label>
+                    <Select
+                      value={modelState.agentModel ?? "__default__"}
+                      disabled={isBusy || isSaving || isSavingModel}
+                      onValueChange={(value) => {
+                        void handleModelChange(value);
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Inherit default model" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__default__">
+                          Inherit default ({modelState.defaultModel || "auto"})
+                        </SelectItem>
+                        {modelState.availableModels.map((modelId) => (
+                          <SelectItem key={modelId} value={modelId}>
+                            {modelId}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
                 {!providerCanHaveReportees && directReportCount > 0 ? (
                   <p className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                     This provider does not support reportees, but this agent currently
@@ -744,6 +834,67 @@ function AgentFilesEditorCard({
   const [isLoadingFiles, setLoadingFiles] = useState<boolean>(true);
   const [isSavingFile, setSavingFile] = useState<boolean>(false);
   const [fileError, setFileError] = useState<string | null>(null);
+
+  const [modelState, setModelState] = useState<{
+    defaultModel: string;
+    agentModel: string | null;
+    availableModels: string[];
+  } | null>(null);
+  const [isSavingModel, setSavingModel] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/agents/${encodeURIComponent(agentId)}/model`)
+      .then((res) => res.json())
+      .then(
+        (data: {
+          defaultModel?: string;
+          agentModel?: string | null;
+          availableModels?: string[];
+        }) => {
+          if (!cancelled) {
+            setModelState({
+              defaultModel: data.defaultModel ?? "",
+              agentModel: data.agentModel ?? null,
+              availableModels: data.availableModels ?? [],
+            });
+          }
+        },
+      )
+      .catch(() => {
+        if (!cancelled) setModelState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId]);
+
+  const handleModelChange = async (value: string) => {
+    setSavingModel(true);
+    try {
+      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/model`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: value }),
+      });
+      const data = (await res.json()) as {
+        agentModel?: string | null;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Unable to update model.");
+      }
+      setModelState((curr) =>
+        curr ? { ...curr, agentModel: data.agentModel ?? null } : curr,
+      );
+      toast.success(data.message ?? "Updated model.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to update model.");
+    } finally {
+      setSavingModel(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;

@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
@@ -1088,6 +1089,158 @@ export function registerApiRoutes(
           name: fileName,
           content: nextContent,
           message: `Saved ${fileName} for "${agent.id}".`,
+        };
+      });
+    },
+  );
+
+  // #1: Per-agent OpenClaw model selector
+  app.get<{ Params: { agentId: string } }>(
+    "/api/agents/:agentId/model",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const agentId = request.params.agentId;
+        const openclawPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        try {
+          const raw = JSON.parse(await readFile(openclawPath, "utf8")) as {
+            agents?: {
+              defaults?: { model?: string | { primary?: string } };
+              entries?: Record<string, { model?: string | { primary?: string } }>;
+            };
+          };
+          const defRaw = raw.agents?.defaults?.model;
+          const defaultModel =
+            typeof defRaw === "string"
+              ? defRaw.split("@")[0]
+              : defRaw?.primary?.split("@")[0] ?? "";
+          const entryRaw = raw.agents?.entries?.[agentId]?.model;
+          const agentModel =
+            typeof entryRaw === "string"
+              ? entryRaw.split("@")[0]
+              : entryRaw?.primary?.split("@")[0] ?? null;
+          const presets = [
+            "anthropic/claude-haiku-5-5",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-opus-5-5",
+            "anthropic/claude-haiku-4-5",
+            "anthropic/claude-sonnet-4-6",
+            "google/gemini-2.5-flash",
+            "google/gemini-2.5-pro",
+          ];
+          const availableModels = Array.from(
+            new Set(
+              [defaultModel, agentModel ?? "", ...presets].filter(Boolean),
+            ),
+          );
+          return { agentId, defaultModel, agentModel, availableModels };
+        } catch {
+          return {
+            agentId,
+            defaultModel: "",
+            agentModel: null,
+            availableModels: [
+              "anthropic/claude-haiku-5-5",
+              "anthropic/claude-sonnet-5-5",
+              "anthropic/claude-opus-5-5",
+            ],
+          };
+        }
+      });
+    },
+  );
+
+  app.put<{
+    Params: { agentId: string };
+    Body: { model?: unknown };
+  }>(
+    "/api/agents/:agentId/model",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const agentId = request.params.agentId;
+        const nextModel =
+          typeof request.body?.model === "string"
+            ? request.body.model.trim()
+            : "";
+        const openclawPath = path.join(os.homedir(), ".openclaw", "openclaw.json");
+        const raw = JSON.parse(await readFile(openclawPath, "utf8")) as {
+          agents?: {
+            entries?: Record<string, Record<string, unknown>>;
+          };
+        };
+        const entries = raw.agents?.entries;
+        if (!entries || !entries[agentId]) {
+          reply.code(404);
+          return { error: `OpenClaw entry for "${agentId}" not found.` };
+        }
+        if (!nextModel || nextModel === "__default__") {
+          delete entries[agentId].model;
+        } else {
+          entries[agentId].model = nextModel;
+        }
+        await writeFile(openclawPath, JSON.stringify(raw, null, 2) + "\n", "utf8");
+        return {
+          ok: true,
+          agentId,
+          agentModel: nextModel && nextModel !== "__default__" ? nextModel : null,
+          message:
+            nextModel && nextModel !== "__default__"
+              ? `Model for "${agentId}" set to ${nextModel}.`
+              : `Model for "${agentId}" reset to default.`,
+        };
+      });
+    },
+  );
+
+  // #4: Organization constitution docs editor (VISION.md, MISSION.md, STRATEGY.md, VALUES.md)
+  const EDITABLE_ORG_DOCS = ["VISION.md", "MISSION.md", "STRATEGY.md", "VALUES.md"];
+
+  app.get("/api/organization/docs", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      const orgDir = path.join(
+        process.env.OPENGOAT_HOME || path.join(os.homedir(), ".opengoat"),
+        "organization",
+      );
+      const docs = await Promise.all(
+        EDITABLE_ORG_DOCS.map(async (name) => {
+          try {
+            const content = await readFile(path.join(orgDir, name), "utf8");
+            return { name, exists: true, content };
+          } catch {
+            return { name, exists: false, content: "" };
+          }
+        }),
+      );
+      return { docs };
+    });
+  });
+
+  app.put<{
+    Params: { docName: string };
+    Body: { content?: unknown };
+  }>(
+    "/api/organization/docs/:docName",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const docName = request.params.docName;
+        if (!EDITABLE_ORG_DOCS.includes(docName)) {
+          reply.code(400);
+          return { error: `Unsupported org doc "${docName}".` };
+        }
+        if (typeof request.body?.content !== "string") {
+          reply.code(400);
+          return { error: "content must be a string." };
+        }
+        const orgDir = path.join(
+          process.env.OPENGOAT_HOME || path.join(os.homedir(), ".opengoat"),
+          "organization",
+        );
+        await mkdir(orgDir, { recursive: true });
+        await writeFile(path.join(orgDir, docName), request.body.content, "utf8");
+        return {
+          ok: true,
+          name: docName,
+          content: request.body.content,
+          message: `Saved organization/${docName}.`,
         };
       });
     },

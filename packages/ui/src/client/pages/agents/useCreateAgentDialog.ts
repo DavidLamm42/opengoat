@@ -170,6 +170,17 @@ export function useCreateAgentDialog(
     openDialog();
   }, [openDialog]);
 
+  const openDialogForManager = useCallback(
+    (managerId: string) => {
+      setForm((current) => ({
+        ...current,
+        reportsTo: managerId,
+      }));
+      openDialog();
+    },
+    [openDialog],
+  );
+
   const setName = useCallback((value: string) => {
     setForm((current) => ({
       ...current,
@@ -288,6 +299,7 @@ export function useCreateAgentDialog(
     managerOptions,
     openDialog,
     openDialogForCeo,
+    openDialogForManager,
     setOpen: handleSetOpen,
     setName,
     setRole,

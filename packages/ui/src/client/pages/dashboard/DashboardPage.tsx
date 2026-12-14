@@ -508,16 +508,20 @@ interface OrgNodeData {
   providerId: string;
   providerLabel: string;
   role?: string;
+  reportsTo: string | null;
   directReports: number;
   totalReports: number;
   collapsed: boolean;
+  managerOptions: Array<{ id: string; displayName: string }>;
   onToggle: (agentId: string) => void;
   onSelectAgent: (agentId: string) => void;
   onOpenChat: (agentId: string) => void;
+  onAddReportee: (managerId: string) => void;
+  onReassignManager: (agentId: string, reportsTo: string) => void;
 }
 
 const NODE_WIDTH = 260;
-const NODE_HEIGHT = 132;
+const NODE_HEIGHT = 158;
 const DEFAULT_AGENT_ID = "ceo";
 const DEFAULT_TOP_DOWN_OPEN_TASKS_THRESHOLD = 5;
 const DEFAULT_MAX_INACTIVITY_MINUTES = 30;
@@ -4407,6 +4411,37 @@ export function DashboardPage(): ReactElement {
               },
             )}
 
+            <div className="mt-2 space-y-1 px-1">
+              <a
+                href="/workshop/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Workshop & Ordering Portal"
+                className={cn(
+                  "flex w-full items-center rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-accent/70",
+                  isSidebarCollapsed && "justify-center px-2",
+                )}
+              >
+                <span className="truncate">
+                  {isSidebarCollapsed ? "WS" : "Workshop Portal ↗"}
+                </span>
+              </a>
+              <a
+                href="/openclaw/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="OpenClaw Control UI"
+                className={cn(
+                  "flex w-full items-center rounded-lg border border-transparent px-3 py-2 text-[13px] font-medium text-muted-foreground transition-colors hover:border-border/60 hover:bg-accent/60 hover:text-foreground",
+                  isSidebarCollapsed && "justify-center px-2",
+                )}
+              >
+                <span className="truncate">
+                  {isSidebarCollapsed ? "OC" : "OpenClaw Control ↗"}
+                </span>
+              </a>
+            </div>
+
             <Separator className="my-2 bg-border/70" />
             {!isSidebarCollapsed ? (
               <>
@@ -5452,6 +5487,23 @@ export function DashboardPage(): ReactElement {
                             agentId,
                           });
                         }}
+                        onAddReportee={(managerId) => {
+                          createAgentDialog.openDialogForManager(managerId);
+                        }}
+                        onReassignManager={(agentId, reportsTo) => {
+                          void (async () => {
+                            try {
+                              await handleSaveAgentProfile(agentId, { reportsTo });
+                              toast.success(`Moved "${agentId}" under "${reportsTo}".`);
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Unable to reassign manager.",
+                              );
+                            }
+                          })();
+                        }}
                       />
                     ) : agents.length === 1 ? (
                       <OrganizationGetStartedPanel
@@ -5613,11 +5665,21 @@ export function DashboardPage(): ReactElement {
                                         <p className="whitespace-pre-wrap break-words">
                                           {message.content}
                                         </p>
-                                      ) : (
-                                        <MessageResponse>
-                                          {message.content}
-                                        </MessageResponse>
-                                      )}
+                                      ) : (() => {
+                                        const parsed = formatAssistantReceipt(message.content);
+                                        return (
+                                          <div className="space-y-1.5">
+                                            <MessageResponse>
+                                              {parsed.text}
+                                            </MessageResponse>
+                                            {parsed.badge ? (
+                                              <p className="font-mono text-[11px] text-muted-foreground">
+                                                {parsed.badge}
+                                              </p>
+                                            ) : null}
+                                          </div>
+                                        );
+                                      })()}
                                     </MessageContent>
                                   </Message>
                                 </Fragment>
@@ -5979,6 +6041,8 @@ function OrganizationChartPanel({
   isCreateAgentDisabled,
   onSelectAgent,
   onOpenChat,
+  onAddReportee,
+  onReassignManager,
 }: {
   agents: Agent[];
   providers: UiProviderOption[];
@@ -5986,6 +6050,8 @@ function OrganizationChartPanel({
   isCreateAgentDisabled: boolean;
   onSelectAgent: (agentId: string) => void;
   onOpenChat: (agentId: string) => void;
+  onAddReportee: (managerId: string) => void;
+  onReassignManager: (agentId: string, reportsTo: string) => void;
 }): ReactElement {
   const orgChartRef = useRef<ReactFlowInstance<OrgChartNode, Edge> | null>(
     null,
@@ -6048,8 +6114,19 @@ function OrganizationChartPanel({
       onToggle: toggleNode,
       onSelectAgent,
       onOpenChat,
+      onAddReportee,
+      onReassignManager,
     });
-  }, [hierarchy, collapsedNodeIds, providerLabelById, toggleNode, onSelectAgent, onOpenChat]);
+  }, [
+    hierarchy,
+    collapsedNodeIds,
+    providerLabelById,
+    toggleNode,
+    onSelectAgent,
+    onOpenChat,
+    onAddReportee,
+    onReassignManager,
+  ]);
 
   const fitOrgChartViewport = useCallback(
     (duration = 0) => {
@@ -6263,34 +6340,49 @@ function OrganizationChartNode({
         </div>
 
         {isManager ? (
-          hasReportees ? (
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                data.onToggle(id);
+                data.onAddReportee(data.agentId);
               }}
-              className="inline-flex min-w-6 items-center justify-center rounded-md border border-border bg-background px-1.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-              aria-label={
-                data.collapsed
-                  ? `Expand ${data.displayName}`
-                  : `Collapse ${data.displayName}`
-              }
-              title={`${managerReportees} reportee${
-                managerReportees === 1 ? "" : "s"
-              }`}
+              className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-border bg-background text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={`Add reportee under ${data.displayName}`}
+              aria-label={`Add reportee under ${data.displayName}`}
             >
-              {managerReportees}
+              +
             </button>
-          ) : (
-            <span
-              className="inline-flex min-w-6 items-center justify-center rounded-md border border-border bg-background px-1.5 text-[10px] font-medium text-muted-foreground"
-              title="0 reportees"
-            >
-              {managerReportees}
-            </span>
-          )
+            {hasReportees ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  data.onToggle(id);
+                }}
+                className="inline-flex min-w-6 items-center justify-center rounded-md border border-border bg-background px-1.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={
+                  data.collapsed
+                    ? `Expand ${data.displayName}`
+                    : `Collapse ${data.displayName}`
+                }
+                title={`${managerReportees} reportee${
+                  managerReportees === 1 ? "" : "s"
+                }`}
+              >
+                {managerReportees}
+              </button>
+            ) : (
+              <span
+                className="inline-flex min-w-6 items-center justify-center rounded-md border border-border bg-background px-1.5 text-[10px] font-medium text-muted-foreground"
+                title="0 reportees"
+              >
+                {managerReportees}
+              </span>
+            )}
+          </div>
         ) : null}
       </div>
 
@@ -6334,6 +6426,31 @@ function OrganizationChartNode({
           Chat
         </button>
       </div>
+
+      {data.agentId !== DEFAULT_AGENT_ID && data.managerOptions.length > 0 ? (
+        <div
+          className="mt-1.5 flex items-center gap-1.5"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <span className="text-[10px] text-muted-foreground">Reports to:</span>
+          <select
+            aria-label={`Reports to for ${data.displayName}`}
+            value={data.reportsTo ?? DEFAULT_AGENT_ID}
+            onChange={(event) => {
+              data.onReassignManager(data.agentId, event.target.value);
+            }}
+            className="h-6 min-w-0 flex-1 rounded border border-border/70 bg-background/80 px-1.5 text-[11px] text-foreground"
+          >
+            {data.managerOptions
+              .filter((m) => m.id !== data.agentId)
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName}
+                </option>
+              ))}
+          </select>
+        </div>
+      ) : null}
 
       <Handle
         type="source"
@@ -6443,6 +6560,8 @@ function buildFlowModel(params: {
   onToggle: (agentId: string) => void;
   onSelectAgent: (agentId: string) => void;
   onOpenChat: (agentId: string) => void;
+  onAddReportee: (managerId: string) => void;
+  onReassignManager: (agentId: string, reportsTo: string) => void;
 }): {
   nodes: OrgChartNode[];
   edges: Edge[];
@@ -6454,7 +6573,12 @@ function buildFlowModel(params: {
     onToggle,
     onSelectAgent,
     onOpenChat,
+    onAddReportee,
+    onReassignManager,
   } = params;
+  const managerOptions = [...hierarchy.agentsById.values()]
+    .filter((a) => a.type === "manager")
+    .map((a) => ({ id: a.id, displayName: a.displayName }));
 
   if (hierarchy.agentsById.size === 0) {
     return {
@@ -6543,12 +6667,16 @@ function buildFlowModel(params: {
         providerId,
         providerLabel: resolveProviderLabel(providerId, providerLabelById),
         role: resolveAgentRoleLabel(agent),
+        reportsTo: agent?.reportsTo ?? null,
         directReports,
         totalReports,
         collapsed: collapsedNodeIds.has(agentId),
+        managerOptions,
         onToggle,
         onSelectAgent,
         onOpenChat,
+        onAddReportee,
+        onReassignManager,
       },
     } satisfies OrgChartNode;
   });
@@ -7317,4 +7445,71 @@ function decodeEscapedMarkdown(value: string): string {
     .replace(/\\n/g, "\n")
     .replace(/\\r/g, "\n")
     .replace(/\\t/g, "\t");
+}
+
+function formatAssistantReceipt(rawContent: string): {
+  text: string;
+  badge?: string;
+} {
+  const trimmed = rawContent.trim();
+  if (!trimmed.startsWith("{")) {
+    return { text: rawContent };
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      status?: string;
+      summary?: string;
+      result?: {
+        payloads?: Array<{ text?: string }>;
+        meta?: {
+          durationMs?: number;
+          agentMeta?: {
+            model?: string;
+            usage?: { total?: number; cost?: { total?: number } };
+          };
+          successfulToolNames?: string[];
+        };
+      };
+    };
+    if (!parsed || typeof parsed !== "object" || !parsed.result) {
+      return { text: rawContent };
+    }
+    const meta = parsed.result.meta;
+    const model = meta?.agentMeta?.model;
+    const totalTokens = meta?.agentMeta?.usage?.total;
+    const totalCost = meta?.agentMeta?.usage?.cost?.total;
+    const badgeParts = [
+      model,
+      typeof totalTokens === "number" ? `${totalTokens.toLocaleString()} tok` : null,
+      typeof totalCost === "number" ? `$${totalCost.toFixed(4)}` : null,
+    ].filter(Boolean);
+    const badge = badgeParts.length > 0 ? badgeParts.join(" · ") : undefined;
+
+    const payloads = Array.isArray(parsed.result.payloads)
+      ? parsed.result.payloads
+      : [];
+    const payloadText = payloads
+      .map((p) => p?.text?.trim())
+      .filter(Boolean)
+      .join("\n\n");
+    if (payloadText) {
+      return { text: payloadText, badge };
+    }
+
+    const durationSec =
+      typeof meta?.durationMs === "number"
+        ? `${(meta.durationMs / 1000).toFixed(1)}s`
+        : null;
+    const tools = Array.isArray(meta?.successfulToolNames)
+      ? meta.successfulToolNames.join(", ")
+      : "";
+    const parts = [
+      `Run **${parsed.status ?? parsed.summary ?? "completed"}** without a text reply.`,
+      tools ? `Tools used: \`${tools}\`` : null,
+      durationSec ? `Duration: ${durationSec}` : null,
+    ].filter(Boolean);
+    return { text: parts.join(" · "), badge };
+  } catch {
+    return { text: rawContent };
+  }
 }
