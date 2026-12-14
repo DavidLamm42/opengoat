@@ -2210,10 +2210,11 @@ export class OpenGoatService {
   }> {
     const warnings: string[] = [];
 
+    // Match on workspace only: OpenClaw 2026.11+ manages agentDir internally
+    // under ~/.openclaw/agents/<id>/agent (see marian2js/opengoat#20).
     if (
       params.existingEntry &&
-      pathMatches(params.existingEntry.workspace, params.descriptor.workspaceDir) &&
-      pathMatches(params.existingEntry.agentDir, params.descriptor.internalConfigDir)
+      pathMatches(params.existingEntry.workspace, params.descriptor.workspaceDir)
     ) {
       return {
         synced: true,
@@ -2315,10 +2316,9 @@ export class OpenGoatService {
     if (!entry) {
       return;
     }
-    if (
-      pathMatches(entry.workspace, params.workspaceDir) &&
-      pathMatches(entry.agentDir, params.internalConfigDir)
-    ) {
+    // Match on workspace only so OpenClaw-managed agentDir paths do not
+    // trigger a destructive delete-and-recreate loop (marian2js/opengoat#20).
+    if (pathMatches(entry.workspace, params.workspaceDir)) {
       return;
     }
 

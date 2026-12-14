@@ -18,7 +18,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { PackagePlus, RotateCcw, Save } from "lucide-react";
+import { FileCode2, PackagePlus, RotateCcw, Save } from "lucide-react";
 import { type ReactElement, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -662,6 +662,8 @@ export function AgentProfilePage({
         </div>
       </div>
 
+      <AgentFilesEditorCard agentId={profile.id} disabled={isBusy || isSaving} />
+
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 px-4 py-3">
         <p className="text-xs text-muted-foreground">
           {dirty ? "Unsaved changes" : "No unsaved changes"}
@@ -719,6 +721,195 @@ export function AgentProfilePage({
         </div>
       </div>
     </section>
+  );
+}
+
+function AgentFilesEditorCard({
+  agentId,
+  disabled,
+}: {
+  agentId: string;
+  disabled: boolean;
+}): ReactElement {
+  interface EditableFile {
+    name: string;
+    scope: "workspace" | "config";
+    exists: boolean;
+    content: string;
+  }
+
+  const [files, setFiles] = useState<EditableFile[]>([]);
+  const [activeFileName, setActiveFileName] = useState<string>("ROLE.md");
+  const [draftContent, setDraftContent] = useState<string>("");
+  const [isLoadingFiles, setLoadingFiles] = useState<boolean>(true);
+  const [isSavingFile, setSavingFile] = useState<boolean>(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingFiles(true);
+    setFileError(null);
+    void fetch(`/api/agents/${encodeURIComponent(agentId)}/files`)
+      .then(async (res) => {
+        const data = (await res.json()) as { files?: EditableFile[]; error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load agent files.");
+        }
+        if (cancelled) return;
+        const loaded = data.files ?? [];
+        setFiles(loaded);
+        const preferred =
+          loaded.find((f) => f.name === activeFileName) ?? loaded[0];
+        if (preferred) {
+          setActiveFileName(preferred.name);
+          setDraftContent(preferred.content);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFileError(err instanceof Error ? err.message : "Failed to load files.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFiles(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId]);
+
+  const activeFile = files.find((f) => f.name === activeFileName);
+  const fileDirty = activeFile ? draftContent !== activeFile.content : false;
+
+  const handleSelectFile = (name: string) => {
+    setActiveFileName(name);
+    setFileError(null);
+    const target = files.find((f) => f.name === name);
+    setDraftContent(target?.content ?? "");
+  };
+
+  const handleSaveFile = async () => {
+    if (!activeFile) return;
+    setSavingFile(true);
+    setFileError(null);
+    try {
+      const res = await fetch(
+        `/api/agents/${encodeURIComponent(agentId)}/files/${encodeURIComponent(activeFile.name)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: draftContent }),
+        },
+      );
+      const data = (await res.json()) as {
+        content?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Unable to save file.");
+      }
+      const savedContent = data.content ?? draftContent;
+      setFiles((current) =>
+        current.map((f) =>
+          f.name === activeFile.name ? { ...f, exists: true, content: savedContent } : f,
+        ),
+      );
+      setDraftContent(savedContent);
+      toast.success(data.message ?? `Saved ${activeFile.name}`);
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : "Unable to save file.");
+    } finally {
+      setSavingFile(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <FileCode2 className="size-4" />
+              Agent Instructions &amp; Config Files
+            </CardTitle>
+            <CardDescription>
+              Edit workspace markdown instructions and raw <code>config.json</code> directly.
+            </CardDescription>
+          </div>
+          {activeFile ? (
+            <Badge variant={activeFile.exists ? "secondary" : "outline"}>
+              {activeFile.scope === "config" ? "internalConfigDir" : "workspaceDir"}
+              {activeFile.exists ? "" : " · new file"}
+            </Badge>
+          ) : null}
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap gap-1.5">
+          {files.map((file) => (
+            <Button
+              key={file.name}
+              type="button"
+              size="sm"
+              variant={file.name === activeFileName ? "default" : "outline"}
+              disabled={isLoadingFiles || isSavingFile}
+              onClick={() => handleSelectFile(file.name)}
+              className="font-mono text-xs"
+            >
+              {file.name}
+            </Button>
+          ))}
+        </div>
+
+        {fileError ? <p className="text-xs text-danger">{fileError}</p> : null}
+
+        <Textarea
+          value={draftContent}
+          disabled={disabled || isLoadingFiles || isSavingFile}
+          rows={14}
+          className="font-mono text-xs leading-relaxed"
+          placeholder={
+            isLoadingFiles
+              ? "Loading file..."
+              : `Enter contents for ${activeFileName}...`
+          }
+          onChange={(event) => setDraftContent(event.target.value)}
+        />
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {fileDirty ? `Unsaved changes in ${activeFileName}` : `${activeFileName} up to date`}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled || isLoadingFiles || isSavingFile || !fileDirty}
+              onClick={() => {
+                setFileError(null);
+                setDraftContent(activeFile?.content ?? "");
+              }}
+            >
+              <RotateCcw className="size-4" />
+              Revert File
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={disabled || isLoadingFiles || isSavingFile || !fileDirty}
+              onClick={() => {
+                void handleSaveFile();
+              }}
+            >
+              <Save className="size-4" />
+              {isSavingFile ? "Saving..." : `Save ${activeFileName}`}
+            </Button>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 

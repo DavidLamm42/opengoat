@@ -1,3 +1,4 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
@@ -1001,6 +1002,96 @@ export function registerApiRoutes(
       };
     });
   });
+
+  const EDITABLE_AGENT_FILES = new Map<string, "workspace" | "config">([
+    ["ROLE.md", "workspace"],
+    ["AGENTS.md", "workspace"],
+    ["SOUL.md", "workspace"],
+    ["IDENTITY.md", "workspace"],
+    ["USER.md", "workspace"],
+    ["config.json", "config"],
+  ]);
+
+  app.get<{ Params: { agentId: string } }>(
+    "/api/agents/:agentId/files",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const agent = await resolveOrganizationAgentProfile(
+          service,
+          request.params.agentId,
+        );
+        if (!agent) {
+          reply.code(404);
+          return { error: `Agent "${request.params.agentId}" not found.` };
+        }
+        const files = await Promise.all(
+          [...EDITABLE_AGENT_FILES.entries()].map(async ([name, scope]) => {
+            const dir = scope === "config" ? agent.internalConfigDir : agent.workspaceDir;
+            const fullPath = path.join(dir, name);
+            try {
+              const content = await readFile(fullPath, "utf8");
+              return { name, scope, exists: true, content };
+            } catch {
+              return { name, scope, exists: false, content: "" };
+            }
+          }),
+        );
+        return { agentId: agent.id, files };
+      });
+    },
+  );
+
+  app.put<{
+    Params: { agentId: string; fileName: string };
+    Body: { content?: unknown };
+  }>(
+    "/api/agents/:agentId/files/:fileName",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const agent = await resolveOrganizationAgentProfile(
+          service,
+          request.params.agentId,
+        );
+        if (!agent) {
+          reply.code(404);
+          return { error: `Agent "${request.params.agentId}" not found.` };
+        }
+        const fileName = request.params.fileName;
+        const scope = EDITABLE_AGENT_FILES.get(fileName);
+        if (!scope) {
+          reply.code(400);
+          return { error: `Unsupported file "${fileName}".` };
+        }
+        if (typeof request.body?.content !== "string") {
+          reply.code(400);
+          return { error: "content must be a string." };
+        }
+        let nextContent = request.body.content;
+        if (fileName === "config.json") {
+          try {
+            const parsedJson = JSON.parse(nextContent);
+            nextContent = JSON.stringify(parsedJson, null, 2) + "\n";
+          } catch (err) {
+            reply.code(400);
+            return {
+              error: `Invalid JSON in config.json: ${
+                err instanceof Error ? err.message : "parse error"
+              }`,
+            };
+          }
+        }
+        const dir = scope === "config" ? agent.internalConfigDir : agent.workspaceDir;
+        await mkdir(dir, { recursive: true });
+        await writeFile(path.join(dir, fileName), nextContent, "utf8");
+        return {
+          ok: true,
+          name: fileName,
+          content: nextContent,
+          message: `Saved ${fileName} for "${agent.id}".`,
+        };
+      });
+    },
+  );
 
   app.post<{ Body: { name?: string; type?: "manager" | "individual"; reportsTo?: string | null; skills?: string[] | string; role?: string; providerId?: string } }>(
     "/api/agents",

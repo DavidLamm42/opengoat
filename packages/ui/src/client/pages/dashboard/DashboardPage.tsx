@@ -512,10 +512,12 @@ interface OrgNodeData {
   totalReports: number;
   collapsed: boolean;
   onToggle: (agentId: string) => void;
+  onSelectAgent: (agentId: string) => void;
+  onOpenChat: (agentId: string) => void;
 }
 
 const NODE_WIDTH = 260;
-const NODE_HEIGHT = 108;
+const NODE_HEIGHT = 132;
 const DEFAULT_AGENT_ID = "ceo";
 const DEFAULT_TOP_DOWN_OPEN_TASKS_THRESHOLD = 5;
 const DEFAULT_MAX_INACTIVITY_MINUTES = 30;
@@ -5438,6 +5440,18 @@ export function DashboardPage(): ReactElement {
                         providers={providers}
                         onCreateAgentClick={createAgentDialog.openDialog}
                         isCreateAgentDisabled={isLoading || isMutating}
+                        onSelectAgent={(agentId) => {
+                          navigateToRoute({
+                            kind: "agent",
+                            agentId,
+                          });
+                        }}
+                        onOpenChat={(agentId) => {
+                          navigateToRoute({
+                            kind: "chat",
+                            agentId,
+                          });
+                        }}
                       />
                     ) : agents.length === 1 ? (
                       <OrganizationGetStartedPanel
@@ -5963,11 +5977,15 @@ function OrganizationChartPanel({
   providers,
   onCreateAgentClick,
   isCreateAgentDisabled,
+  onSelectAgent,
+  onOpenChat,
 }: {
   agents: Agent[];
   providers: UiProviderOption[];
   onCreateAgentClick: () => void;
   isCreateAgentDisabled: boolean;
+  onSelectAgent: (agentId: string) => void;
+  onOpenChat: (agentId: string) => void;
 }): ReactElement {
   const orgChartRef = useRef<ReactFlowInstance<OrgChartNode, Edge> | null>(
     null,
@@ -6028,8 +6046,10 @@ function OrganizationChartPanel({
       collapsedNodeIds,
       providerLabelById,
       onToggle: toggleNode,
+      onSelectAgent,
+      onOpenChat,
     });
-  }, [hierarchy, collapsedNodeIds, providerLabelById, toggleNode]);
+  }, [hierarchy, collapsedNodeIds, providerLabelById, toggleNode, onSelectAgent, onOpenChat]);
 
   const fitOrgChartViewport = useCallback(
     (duration = 0) => {
@@ -6091,8 +6111,7 @@ function OrganizationChartPanel({
             Organization Chart
           </CardTitle>
           <CardDescription className="text-[14px]">
-            Multi-level hierarchy with zoom, pan, and per-branch expand/collapse
-            controls.
+            Click any agent to edit config &amp; instructions, or jump straight to chat.
           </CardDescription>
         </div>
 
@@ -6205,7 +6224,20 @@ function OrganizationChartNode({
   const providerLabel = data.providerLabel;
 
   return (
-    <div className="relative w-[260px] rounded-xl border border-border/80 bg-card/95 px-3 py-3 shadow-sm">
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => {
+        data.onSelectAgent(data.agentId);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          data.onSelectAgent(data.agentId);
+        }
+      }}
+      className="relative w-[260px] cursor-pointer rounded-xl border border-border/80 bg-card/95 px-3 py-3 shadow-sm transition-colors hover:border-primary/60 hover:bg-accent/20"
+    >
       <Handle
         type="target"
         position={Position.Top}
@@ -6276,6 +6308,31 @@ function OrganizationChartNode({
         >
           <span className="truncate">{providerLabel}</span>
         </span>
+      </div>
+
+      <div className="mt-2 flex items-center gap-1.5 border-t border-border/50 pt-2">
+        <button
+          type="button"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            data.onSelectAgent(data.agentId);
+          }}
+          className="flex-1 rounded-md border border-border/70 bg-background/70 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          Edit Config
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            data.onOpenChat(data.agentId);
+          }}
+          className="flex-1 rounded-md border border-border/70 bg-background/70 px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          Chat
+        </button>
       </div>
 
       <Handle
@@ -6384,11 +6441,20 @@ function buildFlowModel(params: {
   collapsedNodeIds: Set<string>;
   providerLabelById: Map<string, string>;
   onToggle: (agentId: string) => void;
+  onSelectAgent: (agentId: string) => void;
+  onOpenChat: (agentId: string) => void;
 }): {
   nodes: OrgChartNode[];
   edges: Edge[];
 } {
-  const { hierarchy, collapsedNodeIds, providerLabelById, onToggle } = params;
+  const {
+    hierarchy,
+    collapsedNodeIds,
+    providerLabelById,
+    onToggle,
+    onSelectAgent,
+    onOpenChat,
+  } = params;
 
   if (hierarchy.agentsById.size === 0) {
     return {
@@ -6481,6 +6547,8 @@ function buildFlowModel(params: {
         totalReports,
         collapsed: collapsedNodeIds.has(agentId),
         onToggle,
+        onSelectAgent,
+        onOpenChat,
       },
     } satisfies OrgChartNode;
   });
