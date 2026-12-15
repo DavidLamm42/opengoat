@@ -2573,14 +2573,14 @@ export function registerApiRoutes(
           ...(monthly !== undefined ? { monthlyLimitUsd: monthly } : {}),
         };
       }
-      const updated = await deps.updateSettings({
+      await deps.updateSettings({
         ...current,
         agentBudgets: nextBudgets,
       });
       return {
         agentId,
-        budget: updated.agentBudgets?.[agentId] ?? {},
-        agentBudgets: updated.agentBudgets ?? {},
+        budget: nextBudgets[agentId] ?? {},
+        agentBudgets: nextBudgets,
       };
     });
   });

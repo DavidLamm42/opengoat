@@ -86,7 +86,7 @@ export async function saveMediaItem(
   const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
     input.dataUrl.trim(),
   );
-  if (!match) {
+  if (!match || !match[1] || !match[2]) {
     throw new Error("Unsupported image format. Use PNG, JPEG, WEBP, or GIF.");
   }
   const mimeType = match[1].toLowerCase();

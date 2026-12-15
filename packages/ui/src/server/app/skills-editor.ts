@@ -67,7 +67,7 @@ export async function readSkillContent(
       };
     }
   }
-  const fallback = candidates[0];
+  const fallback = candidates[0]!;
   return {
     skillId: safeSkillId,
     scope: fallback.scope,
@@ -87,7 +87,7 @@ export async function writeSkillContent(
   const safeSkillId = assertSafeId(skillId, "skillId");
   const candidates = resolveSkillFileCandidates(homeDir, safeSkillId, agentId);
   const existing = candidates.find((c) => existsSync(c.filePath));
-  const target = existing ?? candidates[0];
+  const target = existing ?? candidates[0]!;
   await mkdir(path.dirname(target.filePath), { recursive: true });
   await writeFile(target.filePath, content, "utf8");
   return {

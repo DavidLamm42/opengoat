@@ -1,9 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import {
-  extractRuntimeActivityFromLogLines,
-  fetchOpenClawGatewayLogTail,
-} from "./runtime-logs.js";
+import { fetchOpenClawGatewayLogTail } from "./runtime-logs.js";
 import { listUiTasks, resolveOrganizationAgents } from "./session.js";
 import type {
   AgentBudgetCap,
@@ -53,17 +50,36 @@ export async function getLiveActivityFeed(
   const items: ActivityFeedItem[] = [];
 
   try {
-    const tail = await fetchOpenClawGatewayLogTail(150);
-    const runtimeEvents = extractRuntimeActivityFromLogLines(tail.lines);
-    for (const evt of runtimeEvents) {
+    const tail = await fetchOpenClawGatewayLogTail(service, {
+      limit: 120,
+      maxBytes: 64_000,
+    });
+    for (const rawLine of tail.lines) {
+      let msg = rawLine;
+      let ts = new Date().toISOString();
+      let agent = "gateway";
+      try {
+        const parsed = JSON.parse(rawLine) as {
+          time?: string;
+          msg?: string;
+          message?: string;
+          agentId?: string;
+          runId?: string;
+        };
+        msg = parsed.msg ?? parsed.message ?? rawLine;
+        if (parsed.time) ts = parsed.time;
+        if (parsed.agentId) agent = parsed.agentId;
+      } catch {
+        // Plain text log line
+      }
+      if (!msg.trim()) continue;
       items.push({
-        id: `gw-${evt.timestamp}-${evt.agentId ?? "system"}-${items.length}`,
-        timestamp: evt.timestamp,
+        id: `gw-${items.length}`,
+        timestamp: ts,
         kind: "gateway",
-        agentId: evt.agentId ?? "gateway",
-        title: evt.message,
-        detail: evt.sessionRef ? `session: ${evt.sessionRef}` : evt.phase,
-        status: evt.phase,
+        agentId: agent,
+        title: msg.slice(0, 140),
+        detail: msg.length > 140 ? msg.slice(140, 320) : "gateway event",
       });
     }
   } catch {
@@ -85,6 +101,7 @@ export async function getLiveActivityFeed(
       const worklogs = Array.isArray(task.worklog) ? task.worklog.slice(-2) : [];
       for (let i = 0; i < worklogs.length; i += 1) {
         const entry = worklogs[i];
+        if (!entry) continue;
         items.push({
           id: `wl-${task.taskId}-${i}`,
           timestamp: entry.createdAt,
