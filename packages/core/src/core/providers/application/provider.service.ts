@@ -1054,12 +1054,41 @@ export class ProviderService {
       timeoutMs?: number;
     } = {},
   ): Promise<unknown> {
-    return callOpenClawGatewayRpc({
-      env,
-      method,
-      params,
-      options,
-    });
+    try {
+      return await callOpenClawGatewayRpc({
+        env,
+        method,
+        params,
+        options,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!msg.toLowerCase().includes("protocol mismatch")) {
+        throw error;
+      }
+      const args = [
+        "gateway",
+        "call",
+        method,
+        "--params",
+        JSON.stringify(params ?? {}),
+        "--json",
+      ];
+      if (options.expectFinal) {
+        args.push("--expect-final");
+      }
+      const res = await this.commandRunner.run({
+        command: "openclaw",
+        args,
+        env,
+      });
+      if (res.code !== 0) {
+        throw new Error(
+          res.stderr.trim() || res.stdout.trim() || `openclaw gateway call ${method} failed (${res.code})`,
+        );
+      }
+      return parseLooseJson(res.stdout) ?? {};
+    }
   }
 
   private async getOpenClawConfigViaGateway(
@@ -1844,24 +1873,48 @@ function parseGatewayConfigPayload(
 ): Record<string, unknown> | undefined {
   const record = asRecord(payload);
   const raw = record.raw;
-  if (typeof raw !== "string" || raw.trim().length === 0) {
-    return undefined;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const parsed = parseLooseJson(raw);
+    if (parsed) {
+      return parsed;
+    }
   }
 
-  const parsed = parseLooseJson(raw);
-  if (!parsed) {
-    return undefined;
+  for (const key of ["sourceConfig", "parsed", "config"] as const) {
+    const candidate = record[key];
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      return candidate as Record<string, unknown>;
+    }
   }
 
-  return parsed;
+  return undefined;
 }
 
 function readGatewayAgentsList(
   config: Record<string, unknown>,
 ): OpenClawAgentConfigEntry[] {
   const agents = asRecord(config.agents);
-  const list = Array.isArray(agents.list) ? agents.list : [];
   const entries: OpenClawAgentConfigEntry[] = [];
+
+  if (
+    agents.entries &&
+    typeof agents.entries === "object" &&
+    !Array.isArray(agents.entries)
+  ) {
+    for (const [key, val] of Object.entries(asRecord(agents.entries))) {
+      const record = asRecord(val);
+      const id = normalizeAgentId(key);
+      if (!id) continue;
+      const workspace = typeof record.workspace === "string" ? record.workspace.trim() : "";
+      const agentDir = typeof record.agentDir === "string" ? record.agentDir.trim() : "";
+      entries.push({ id, workspace, agentDir });
+    }
+    if (entries.length > 0) {
+      return entries;
+    }
+  }
+
+  const list = Array.isArray(agents.list) ? agents.list : [];
 
   for (const entry of list) {
     const record = asRecord(entry);
