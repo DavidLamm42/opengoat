@@ -61,6 +61,8 @@ import {
   type SidebarVersionInfo,
 } from "@/pages/dashboard/components/SidebarVersionStatus";
 import { LogsPage } from "@/pages/logs/LogsPage";
+import { MediaPage } from "@/pages/media/MediaPage";
+import { AutomationsPage } from "@/pages/automations/AutomationsPage";
 import {
   SettingsPage,
   type InactiveAgentNotificationTarget,
@@ -101,12 +103,15 @@ import {
 } from "@xyflow/react";
 import type { ChatStatus, FileUIPart } from "ai";
 import {
+  Archive,
   BookOpen,
+  BookmarkPlus,
   Boxes,
   ChevronLeft,
   ChevronRight,
   Clock3,
   Home,
+  Image as ImageIcon,
   MessageSquare,
   MoreHorizontal,
   PackagePlus,
@@ -138,6 +143,8 @@ type PageView =
   | "tasks"
   | "agents"
   | "skills"
+  | "media"
+  | "automations"
   | "wiki"
   | "logs"
   | "settings";
@@ -785,6 +792,8 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
   { id: "tasks", label: "Tasks", icon: Boxes },
   { id: "agents", label: "Agents", icon: UsersRound },
   { id: "skills", label: "Skills", icon: Sparkles },
+  { id: "media", label: "Media", icon: ImageIcon },
+  { id: "automations", label: "Automations", icon: Clock3 },
   { id: "wiki", label: "Wiki", icon: BookOpen },
   { id: "logs", label: "Logs", icon: TerminalSquare },
 ];
@@ -5588,6 +5597,37 @@ export function DashboardPage(): ReactElement {
                       );
                     }}
                     onOpenTaskDetails={handleOpenTaskDetails}
+                    onApproveTask={async (taskId) => {
+                      await fetchJson(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
+                        method: "POST",
+                        body: JSON.stringify({
+                          actorId: taskActorId,
+                          status: "done",
+                          reason: "Approved by founder",
+                        }),
+                      });
+                      toast.success(`Approved task ${taskId}.`);
+                      await refreshOverview();
+                    }}
+                    onRequestTaskChanges={async (taskId, reason) => {
+                      await fetchJson(`/api/tasks/${encodeURIComponent(taskId)}/worklog`, {
+                        method: "POST",
+                        body: JSON.stringify({
+                          actorId: taskActorId,
+                          content: `Founder requested changes: ${reason}`,
+                        }),
+                      });
+                      await fetchJson(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
+                        method: "POST",
+                        body: JSON.stringify({
+                          actorId: taskActorId,
+                          status: "doing",
+                          reason,
+                        }),
+                      });
+                      toast.success(`Sent task ${taskId} back for changes.`);
+                      await refreshOverview();
+                    }}
                   />
                 ) : null}
 
@@ -5756,13 +5796,102 @@ export function DashboardPage(): ReactElement {
                             align="block-end"
                             className="items-center justify-between gap-2 !border-0 !border-t-0 bg-transparent px-2 pt-1 pb-2 shadow-none"
                           >
-                            <SessionPromptAttachButton
-                              disabled={
-                                isLoading ||
-                                isMutating ||
-                                sessionChatStatus === "streaming"
-                              }
-                            />
+                            <div className="flex items-center gap-1">
+                              <SessionPromptAttachButton
+                                disabled={
+                                  isLoading ||
+                                  isMutating ||
+                                  sessionChatStatus === "streaming"
+                                }
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                disabled={
+                                  isLoading ||
+                                  isMutating ||
+                                  sessionChatStatus === "streaming" ||
+                                  sessionMessages.length === 0
+                                }
+                                title="Compact session transcript"
+                                onClick={async () => {
+                                  if (!activeChatContext) return;
+                                  try {
+                                    const res = await fetchJson<{ message?: string }>(
+                                      "/api/sessions/compact",
+                                      {
+                                        method: "POST",
+                                        body: JSON.stringify({
+                                          agentId: activeChatContext.agentId,
+                                          sessionRef: activeChatContext.sessionRef,
+                                        }),
+                                      },
+                                    );
+                                    toast.success(res.message ?? "Session compacted.");
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Compact failed.",
+                                    );
+                                  }
+                                }}
+                              >
+                                <Archive className="size-3.5" />
+                                <span className="hidden sm:inline">Compact</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                disabled={
+                                  isLoading ||
+                                  isMutating ||
+                                  sessionMessages.length === 0
+                                }
+                                title="Save session summary to Wiki"
+                                onClick={async () => {
+                                  if (!activeChatContext) return;
+                                  const dateSlug = new Date().toISOString().slice(0, 10);
+                                  const defaultPath = `notes/${dateSlug}-${activeChatContext.agentId}.md`;
+                                  const targetPath = window.prompt(
+                                    "Save session to Wiki path:",
+                                    defaultPath,
+                                  );
+                                  if (!targetPath?.trim()) return;
+                                  const markdown = [
+                                    `# Session Notes (${activeChatContext.agentId})`,
+                                    "",
+                                    ...sessionMessages.map(
+                                      (m) =>
+                                        `### ${m.role === "user" ? "Founder" : activeChatContext.agentId}\n\n${m.text}`,
+                                    ),
+                                  ].join("\n\n");
+                                  try {
+                                    await fetchJson("/api/wiki/page", {
+                                      method: "PUT",
+                                      body: JSON.stringify({
+                                        path: normalizeWikiPath(targetPath),
+                                        content: markdown,
+                                      }),
+                                    });
+                                    toast.success(`Saved to wiki: ${targetPath}`);
+                                  } catch (err) {
+                                    toast.error(
+                                      err instanceof Error
+                                        ? err.message
+                                        : "Failed to save to wiki.",
+                                    );
+                                  }
+                                }}
+                              >
+                                <BookmarkPlus className="size-3.5" />
+                                <span className="hidden sm:inline">Save to Wiki</span>
+                              </Button>
+                            </div>
                             <PromptInputSubmit
                               className="ml-auto"
                               status={sessionChatStatus}
@@ -5793,6 +5922,18 @@ export function DashboardPage(): ReactElement {
                     isBusy={isLoading || isMutating}
                     onLoadAgentSkills={loadAgentSkills}
                     onRemoveSkill={removeSkill}
+                  />
+                ) : null}
+
+                {route.kind === "page" && route.view === "media" ? (
+                  <MediaPage />
+                ) : null}
+
+                {route.kind === "page" && route.view === "automations" ? (
+                  <AutomationsPage
+                    onOpenSettings={() => {
+                      navigateToRoute({ kind: "page", view: "settings" });
+                    }}
                   />
                 ) : null}
 
@@ -7143,6 +7284,14 @@ function parseRoute(pathname: string, search = ""): AppRoute {
 
   if (normalized === "/skills") {
     return { kind: "page", view: "skills" };
+  }
+
+  if (normalized === "/media") {
+    return { kind: "page", view: "media" };
+  }
+
+  if (normalized === "/automations") {
+    return { kind: "page", view: "automations" };
   }
 
   if (normalized === "/wiki") {

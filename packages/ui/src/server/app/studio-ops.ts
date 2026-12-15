@@ -1,0 +1,239 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  extractRuntimeActivityFromLogLines,
+  fetchOpenClawGatewayLogTail,
+} from "./runtime-logs.js";
+import { listUiTasks, resolveOrganizationAgents } from "./session.js";
+import type {
+  AgentBudgetCap,
+  OpenClawUiService,
+  UiServerSettings,
+} from "./types.js";
+
+const execFileAsync = promisify(execFile);
+
+export interface ActivityFeedItem {
+  id: string;
+  timestamp: string;
+  kind: "gateway" | "task" | "worklog";
+  agentId: string;
+  title: string;
+  detail: string;
+  status?: string;
+}
+
+export interface AgentBudgetBreakdown {
+  agentId: string;
+  displayName: string;
+  role?: string;
+  sessionsCount: number;
+  totalChars: number;
+  estimatedShareUsd: number;
+  dailyLimitUsd: number | null;
+  monthlyLimitUsd: number | null;
+  overMonthlyCap: boolean;
+}
+
+export interface OpenClawCronJobSummary {
+  id: string;
+  name: string;
+  schedule: string;
+  enabled: boolean;
+  agentId?: string;
+  lastRunAt?: string | null;
+  nextRunAt?: string | null;
+  lastStatus?: string | null;
+}
+
+export async function getLiveActivityFeed(
+  service: OpenClawUiService,
+  limit = 40,
+): Promise<ActivityFeedItem[]> {
+  const items: ActivityFeedItem[] = [];
+
+  try {
+    const tail = await fetchOpenClawGatewayLogTail(150);
+    const runtimeEvents = extractRuntimeActivityFromLogLines(tail.lines);
+    for (const evt of runtimeEvents) {
+      items.push({
+        id: `gw-${evt.timestamp}-${evt.agentId ?? "system"}-${items.length}`,
+        timestamp: evt.timestamp,
+        kind: "gateway",
+        agentId: evt.agentId ?? "gateway",
+        title: evt.message,
+        detail: evt.sessionRef ? `session: ${evt.sessionRef}` : evt.phase,
+        status: evt.phase,
+      });
+    }
+  } catch {
+    // Gateway logs optional when gateway is offline
+  }
+
+  try {
+    const tasks = await listUiTasks(service, { limit: 30 });
+    for (const task of tasks) {
+      items.push({
+        id: `task-${task.taskId}`,
+        timestamp: task.updatedAt ?? task.createdAt,
+        kind: "task",
+        agentId: task.assignedTo || "unassigned",
+        title: task.title,
+        detail: `Task ${task.taskId} · ${task.status}`,
+        status: task.status,
+      });
+      const worklogs = Array.isArray(task.worklog) ? task.worklog.slice(-2) : [];
+      for (let i = 0; i < worklogs.length; i += 1) {
+        const entry = worklogs[i];
+        items.push({
+          id: `wl-${task.taskId}-${i}`,
+          timestamp: entry.createdAt,
+          kind: "worklog",
+          agentId: entry.createdBy || task.assignedTo || "agent",
+          title: `${task.title} — worklog`,
+          detail: entry.content,
+          status: task.status,
+        });
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return items
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    .slice(0, Math.max(1, Math.min(100, limit)));
+}
+
+export async function getBudgetSummary(
+  service: OpenClawUiService,
+  settings: UiServerSettings,
+): Promise<{
+  totalCostUsd: number;
+  todayCostUsd: number;
+  totalTokens: number;
+  agents: AgentBudgetBreakdown[];
+}> {
+  let totalCostUsd = 0;
+  let todayCostUsd = 0;
+  let totalTokens = 0;
+
+  try {
+    const { stdout } = await execFileAsync(
+      "openclaw",
+      ["gateway", "usage-cost", "--json"],
+      { timeout: 8000 },
+    );
+    const parsed = JSON.parse(stdout) as {
+      daily?: Array<{ totalTokens?: number; totalCost?: number }>;
+    };
+    const daily = Array.isArray(parsed.daily) ? parsed.daily : [];
+    for (const day of daily) {
+      totalCostUsd += Number(day.totalCost ?? 0);
+      totalTokens += Number(day.totalTokens ?? 0);
+    }
+    const latest = daily[daily.length - 1];
+    todayCostUsd = Number(latest?.totalCost ?? 0);
+  } catch {
+    // Fall back to zero if gateway usage-cost unavailable
+  }
+
+  const orgAgents = await resolveOrganizationAgents(service);
+  const perAgentRaw = await Promise.all(
+    orgAgents.map(async (agent) => {
+      try {
+        const sessions = await service.listSessions(agent.id);
+        const totalChars = sessions.reduce(
+          (sum, session) => sum + (Number(session.totalChars) || 0),
+          0,
+        );
+        return { agent, sessionsCount: sessions.length, totalChars };
+      } catch {
+        return { agent, sessionsCount: 0, totalChars: 0 };
+      }
+    }),
+  );
+
+  const grandTotalChars = perAgentRaw.reduce((sum, row) => sum + row.totalChars, 0);
+  const budgets: Record<string, AgentBudgetCap> = settings.agentBudgets ?? {};
+
+  const agents: AgentBudgetBreakdown[] = perAgentRaw.map((row) => {
+    const share =
+      grandTotalChars > 0
+        ? (row.totalChars / grandTotalChars) * totalCostUsd
+        : 0;
+    const estimatedShareUsd = Math.round(share * 10000) / 10000;
+    const cap = budgets[row.agent.id] ?? {};
+    const dailyLimitUsd =
+      typeof cap.dailyLimitUsd === "number" ? cap.dailyLimitUsd : null;
+    const monthlyLimitUsd =
+      typeof cap.monthlyLimitUsd === "number" ? cap.monthlyLimitUsd : null;
+    return {
+      agentId: row.agent.id,
+      displayName: row.agent.displayName,
+      role: row.agent.role,
+      sessionsCount: row.sessionsCount,
+      totalChars: row.totalChars,
+      estimatedShareUsd,
+      dailyLimitUsd,
+      monthlyLimitUsd,
+      overMonthlyCap:
+        monthlyLimitUsd !== null && estimatedShareUsd > monthlyLimitUsd,
+    };
+  });
+
+  return {
+    totalCostUsd: Math.round(totalCostUsd * 10000) / 10000,
+    todayCostUsd: Math.round(todayCostUsd * 10000) / 10000,
+    totalTokens,
+    agents,
+  };
+}
+
+export async function listOpenClawCronJobs(): Promise<OpenClawCronJobSummary[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      "openclaw",
+      ["cron", "list", "--json"],
+      { timeout: 8000 },
+    );
+    const parsed = JSON.parse(stdout) as
+      | OpenClawCronJobSummary[]
+      | { jobs?: OpenClawCronJobSummary[] };
+    const jobs = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.jobs)
+        ? parsed.jobs
+        : [];
+    return jobs.map((job) => ({
+      id: String(job.id ?? ""),
+      name: String(job.name ?? job.id ?? "Cron Job"),
+      schedule: String(job.schedule ?? ""),
+      enabled: job.enabled !== false,
+      agentId: job.agentId,
+      lastRunAt: job.lastRunAt ?? null,
+      nextRunAt: job.nextRunAt ?? null,
+      lastStatus: job.lastStatus ?? null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function runOpenClawCronJob(jobId: string): Promise<{
+  ok: boolean;
+  output: string;
+}> {
+  if (!/^[a-zA-Z0-9._-]+$/.test(jobId)) {
+    throw new Error(`Invalid cron job id: "${jobId}"`);
+  }
+  const { stdout, stderr } = await execFileAsync(
+    "openclaw",
+    ["cron", "run", jobId],
+    { timeout: 20_000 },
+  );
+  return {
+    ok: true,
+    output: [stdout, stderr].filter(Boolean).join("\n").trim(),
+  };
+}

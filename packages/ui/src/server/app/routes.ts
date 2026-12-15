@@ -83,6 +83,19 @@ import {
   readWikiPageByPath,
   updateWikiPageByPath,
 } from "./wiki.js";
+import { readSkillContent, writeSkillContent } from "./skills-editor.js";
+import {
+  deleteMediaItem,
+  listMediaItems,
+  readMediaFile,
+  saveMediaItem,
+} from "./media.js";
+import {
+  getBudgetSummary,
+  getLiveActivityFeed,
+  listOpenClawCronJobs,
+  runOpenClawCronJob,
+} from "./studio-ops.js";
 import type {
   CreateAgentOptions,
   DeleteAgentOptions,
@@ -2383,6 +2396,244 @@ export function registerApiRoutes(
   }>(
     "/api/session/message/stream",
     handleSessionMessageStream
+  );
+
+  app.post<{
+    Body: {
+      agentId?: string;
+      sessionRef?: string;
+    };
+  }>("/api/sessions/compact", async (request, reply) => {
+    return safeReply(reply, async () => {
+      if (typeof service.compactSession !== "function") {
+        reply.code(501);
+        return { error: "Session compaction is unavailable on this runtime." };
+      }
+      const agentId = request.body?.agentId?.trim() || DEFAULT_AGENT_ID;
+      const sessionRef = request.body?.sessionRef?.trim() || undefined;
+      const result = await service.compactSession(agentId, sessionRef);
+      return {
+        ...result,
+        agentId,
+        sessionRef,
+        message: result.applied
+          ? `Compacted ${result.compactedMessages} messages.`
+          : "Session is already compact.",
+      };
+    });
+  });
+
+  app.get<{
+    Querystring: {
+      skillId?: string;
+      agentId?: string;
+    };
+  }>("/api/skills/content", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const skillId = request.query.skillId?.trim();
+      if (!skillId) {
+        reply.code(400);
+        return { error: "skillId is required." };
+      }
+      const agentId = request.query.agentId?.trim() || undefined;
+      return await readSkillContent(service.getHomeDir(), skillId, agentId);
+    });
+  });
+
+  app.put<{
+    Body: {
+      skillId?: string;
+      agentId?: string;
+      content?: string;
+    };
+  }>("/api/skills/content", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const skillId = request.body?.skillId?.trim();
+      if (!skillId || typeof request.body?.content !== "string") {
+        reply.code(400);
+        return { error: "skillId and content are required." };
+      }
+      const agentId = request.body?.agentId?.trim() || undefined;
+      return await writeSkillContent(
+        service.getHomeDir(),
+        skillId,
+        request.body.content,
+        agentId,
+      );
+    });
+  });
+
+  app.get("/api/media", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      const items = await listMediaItems(service.getHomeDir());
+      return { items };
+    });
+  });
+
+  app.post<{
+    Body: {
+      filename?: string;
+      dataUrl?: string;
+      caption?: string;
+      tag?: string;
+    };
+  }>("/api/media", async (request, reply) => {
+    return safeReply(reply, async () => {
+      if (!request.body?.dataUrl) {
+        reply.code(400);
+        return { error: "dataUrl is required." };
+      }
+      const item = await saveMediaItem(service.getHomeDir(), {
+        filename: request.body.filename,
+        dataUrl: request.body.dataUrl,
+        caption: request.body.caption,
+        tag: request.body.tag,
+      });
+      return { item };
+    });
+  });
+
+  app.get<{ Params: { filename: string } }>(
+    "/api/media/:filename",
+    async (request, reply) => {
+      const file = await readMediaFile(
+        service.getHomeDir(),
+        request.params.filename,
+      );
+      if (!file) {
+        reply.code(404);
+        return { error: "Media file not found." };
+      }
+      reply.header("Content-Type", file.mimeType);
+      reply.header("Cache-Control", "public, max-age=3600");
+      return reply.send(file.buffer);
+    },
+  );
+
+  app.delete<{ Params: { filename: string } }>(
+    "/api/media/:filename",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const deleted = await deleteMediaItem(
+          service.getHomeDir(),
+          request.params.filename,
+        );
+        return { deleted };
+      });
+    },
+  );
+
+  app.get<{ Querystring: { limit?: string } }>(
+    "/api/activity",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const limit = Number.parseInt(request.query.limit ?? "40", 10) || 40;
+        const items = await getLiveActivityFeed(service, limit);
+        return { items };
+      });
+    },
+  );
+
+  app.get("/api/budget/summary", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      const settings = await deps.getSettings();
+      return await getBudgetSummary(service, settings);
+    });
+  });
+
+  app.put<{
+    Params: { agentId: string };
+    Body: { dailyLimitUsd?: number | null; monthlyLimitUsd?: number | null };
+  }>("/api/agents/:agentId/budget", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const agentId = request.params.agentId.trim();
+      if (!agentId) {
+        reply.code(400);
+        return { error: "agentId is required." };
+      }
+      const current = await deps.getSettings();
+      const nextBudgets = { ...(current.agentBudgets ?? {}) };
+      const daily =
+        typeof request.body?.dailyLimitUsd === "number" &&
+        Number.isFinite(request.body.dailyLimitUsd) &&
+        request.body.dailyLimitUsd >= 0
+          ? request.body.dailyLimitUsd
+          : undefined;
+      const monthly =
+        typeof request.body?.monthlyLimitUsd === "number" &&
+        Number.isFinite(request.body.monthlyLimitUsd) &&
+        request.body.monthlyLimitUsd >= 0
+          ? request.body.monthlyLimitUsd
+          : undefined;
+      if (daily === undefined && monthly === undefined) {
+        delete nextBudgets[agentId];
+      } else {
+        nextBudgets[agentId] = {
+          ...(daily !== undefined ? { dailyLimitUsd: daily } : {}),
+          ...(monthly !== undefined ? { monthlyLimitUsd: monthly } : {}),
+        };
+      }
+      const updated = await deps.updateSettings({
+        ...current,
+        agentBudgets: nextBudgets,
+      });
+      return {
+        agentId,
+        budget: updated.agentBudgets?.[agentId] ?? {},
+        agentBudgets: updated.agentBudgets ?? {},
+      };
+    });
+  });
+
+  app.get("/api/automations", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      const settings = await deps.getSettings();
+      const cronJobs = await listOpenClawCronJobs();
+      return {
+        taskCron: {
+          enabled: settings.taskCronEnabled,
+          maxInProgressMinutes: settings.maxInProgressMinutes,
+          maxParallelFlows: settings.maxParallelFlows,
+          strategies: settings.taskDelegationStrategies,
+        },
+        cronJobs,
+      };
+    });
+  });
+
+  app.post("/api/automations/run", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      if (typeof service.runTaskCronCycle !== "function") {
+        reply.code(501);
+        return { error: "Task cron runner is unavailable on this runtime." };
+      }
+      const settings = await deps.getSettings();
+      const result = await service.runTaskCronCycle({
+        inProgressMinutes: settings.maxInProgressMinutes,
+        maxParallelFlows: settings.maxParallelFlows,
+        inactiveMinutes:
+          settings.taskDelegationStrategies.bottomUp.maxInactivityMinutes,
+        notifyInactiveAgents:
+          settings.taskDelegationStrategies.bottomUp.enabled,
+        notificationTarget:
+          settings.taskDelegationStrategies.bottomUp
+            .inactiveAgentNotificationTarget,
+        delegationStrategies: {
+          topDown: settings.taskDelegationStrategies.topDown,
+          bottomUp: settings.taskDelegationStrategies.bottomUp,
+        },
+      });
+      return { ok: true, result };
+    });
+  });
+
+  app.post<{ Params: { jobId: string } }>(
+    "/api/automations/cron/:jobId/run",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        return await runOpenClawCronJob(request.params.jobId);
+      });
+    },
   );
 
 }

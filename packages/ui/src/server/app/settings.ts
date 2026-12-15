@@ -252,6 +252,7 @@ export async function readUiServerSettings(homeDir: string): Promise<UiServerSet
         username?: unknown;
         passwordHash?: unknown;
       };
+      agentBudgets?: Record<string, { dailyLimitUsd?: unknown; monthlyLimitUsd?: unknown }>;
     };
     const taskCronEnabled = parseTaskCronEnabled(parsed?.taskCronEnabled);
     const legacyNotifyManagersOfInactiveAgents =
@@ -309,6 +310,25 @@ export async function readUiServerSettings(homeDir: string): Promise<UiServerSet
       legacyInactiveAgentNotificationTarget ??
       defaultBottomUp.inactiveAgentNotificationTarget;
 
+    const agentBudgets: Record<string, { dailyLimitUsd?: number; monthlyLimitUsd?: number }> = {};
+    if (parsed.agentBudgets && typeof parsed.agentBudgets === "object") {
+      for (const [agentId, rawCap] of Object.entries(parsed.agentBudgets)) {
+        if (!rawCap || typeof rawCap !== "object") continue;
+        const daily = typeof rawCap.dailyLimitUsd === "number" && Number.isFinite(rawCap.dailyLimitUsd) && rawCap.dailyLimitUsd >= 0
+          ? rawCap.dailyLimitUsd
+          : undefined;
+        const monthly = typeof rawCap.monthlyLimitUsd === "number" && Number.isFinite(rawCap.monthlyLimitUsd) && rawCap.monthlyLimitUsd >= 0
+          ? rawCap.monthlyLimitUsd
+          : undefined;
+        if (daily !== undefined || monthly !== undefined) {
+          agentBudgets[agentId] = {
+            ...(daily !== undefined ? { dailyLimitUsd: daily } : {}),
+            ...(monthly !== undefined ? { monthlyLimitUsd: monthly } : {}),
+          };
+        }
+      }
+    }
+
     return {
       taskCronEnabled: taskCronEnabled ?? defaults.taskCronEnabled,
       maxInProgressMinutes:
@@ -330,6 +350,7 @@ export async function readUiServerSettings(homeDir: string): Promise<UiServerSet
         username: authUsername,
         passwordHash: authPasswordHash,
       },
+      agentBudgets,
     };
   } catch {
     return defaultUiServerSettings();
@@ -365,5 +386,6 @@ export function toPublicUiServerSettings(
     taskDelegationStrategies: settings.taskDelegationStrategies,
     authentication,
     ceoBootstrapPending: options.ceoBootstrapPending ?? false,
+    agentBudgets: settings.agentBudgets ?? {},
   };
 }

@@ -22,12 +22,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import type {
   Skill,
   SkillRemoveRequest,
   SkillRemoveResult,
 } from "@/pages/skills/types";
 import {
+  FileCode2,
   Globe,
   Sparkles,
   Trash2,
@@ -35,6 +37,7 @@ import {
   WandSparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { toast } from "sonner";
 
 interface SkillsPageAgent {
   id: string;
@@ -89,7 +92,68 @@ export function SkillsPage({
   const [removeAgentId, setRemoveAgentId] = useState("");
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [isRemoving, setRemoving] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorSkillId, setEditorSkillId] = useState("");
+  const [editorAgentId, setEditorAgentId] = useState<string | undefined>(undefined);
+  const [editorPath, setEditorPath] = useState("");
+  const [editorContent, setEditorContent] = useState("");
+  const [isLoadingEditor, setIsLoadingEditor] = useState(false);
+  const [isSavingEditor, setIsSavingEditor] = useState(false);
   const requestedAgentSkillsRef = useRef<Set<string>>(new Set());
+
+  const openSkillEditor = async (skillId: string, agentId?: string) => {
+    setEditorSkillId(skillId);
+    setEditorAgentId(agentId);
+    setEditorPath("");
+    setEditorContent("");
+    setEditorOpen(true);
+    setIsLoadingEditor(true);
+    try {
+      const qs = new URLSearchParams({ skillId });
+      if (agentId) qs.set("agentId", agentId);
+      const res = await fetch(`/api/skills/content?${qs.toString()}`);
+      const data = (await res.json()) as {
+        path?: string;
+        content?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to load SKILL.md.");
+      }
+      setEditorPath(data.path ?? "");
+      setEditorContent(data.content ?? "");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load skill.");
+      setEditorOpen(false);
+    } finally {
+      setIsLoadingEditor(false);
+    }
+  };
+
+  const handleSaveSkillContent = async () => {
+    setIsSavingEditor(true);
+    try {
+      const res = await fetch("/api/skills/content", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          skillId: editorSkillId,
+          agentId: editorAgentId,
+          content: editorContent,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to save SKILL.md.");
+      }
+      toast.success(`Saved SKILL.md for "${editorSkillId}".`);
+      setEditorOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Save failed.");
+    } finally {
+      setIsSavingEditor(false);
+    }
+  };
 
   useEffect(() => {
     for (const agent of agents) {
@@ -281,6 +345,18 @@ export function SkillsPage({
                       <Badge variant="secondary" className="text-[11px]">
                         {skill.source}
                       </Badge>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => {
+                          void openSkillEditor(skill.id);
+                        }}
+                        title={`Edit ${skill.id}/SKILL.md`}
+                        aria-label={`Edit SKILL.md for ${skill.id}`}
+                      >
+                        <FileCode2 className="size-3.5" />
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -482,6 +558,45 @@ export function SkillsPage({
             >
               <Trash2 className="size-4" />
               Remove Skill
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{`Edit SKILL.md — ${editorSkillId}`}</DialogTitle>
+            <DialogDescription className="truncate font-mono text-xs">
+              {editorPath || (editorAgentId ? `agent: ${editorAgentId}` : "global skill")}
+            </DialogDescription>
+          </DialogHeader>
+          {isLoadingEditor ? (
+            <p className="py-6 text-sm text-muted-foreground">Loading SKILL.md...</p>
+          ) : (
+            <Textarea
+              value={editorContent}
+              onChange={(e) => setEditorContent(e.target.value)}
+              rows={16}
+              className="font-mono text-xs"
+              placeholder="# Skill instructions..."
+            />
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setEditorOpen(false)}
+              disabled={isSavingEditor}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isLoadingEditor || isSavingEditor}
+              onClick={() => void handleSaveSkillContent()}
+            >
+              {isSavingEditor ? "Saving..." : "Save SKILL.md"}
             </Button>
           </DialogFooter>
         </DialogContent>

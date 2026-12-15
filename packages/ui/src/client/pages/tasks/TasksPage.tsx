@@ -46,6 +46,8 @@ interface TasksPageProps {
   selectedTaskIdSet: Set<string>;
   onToggleTaskSelection: (taskId: string, checked: boolean) => void;
   onOpenTaskDetails: (taskId: string) => void;
+  onApproveTask?: (taskId: string) => Promise<void>;
+  onRequestTaskChanges?: (taskId: string, reason: string) => Promise<void>;
 }
 
 export function TasksPage({
@@ -64,10 +66,14 @@ export function TasksPage({
   selectedTaskIdSet,
   onToggleTaskSelection,
   onOpenTaskDetails,
+  onApproveTask,
+  onRequestTaskChanges,
 }: TasksPageProps): ReactElement {
   const [referenceTimestampMs, setReferenceTimestampMs] = useState(() =>
     Date.now(),
   );
+  const [statusFilter, setStatusFilter] = useState<"all" | "signoff">("all");
+  const [signingOffTaskId, setSigningOffTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -84,8 +90,104 @@ export function TasksPage({
     );
   }
 
+  const pendingSignOffTasks = selectedTaskWorkspace.tasks.filter(
+    (task) => task.status.toLowerCase() === "pending",
+  );
+  const visibleTasks =
+    statusFilter === "signoff"
+      ? pendingSignOffTasks
+      : selectedTaskWorkspace.tasks;
+
   return (
     <div className="space-y-4">
+      {pendingSignOffTasks.length > 0 ? (
+        <section className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-amber-200">
+                {`Founder Approval Queue (${pendingSignOffTasks.length} ready for sign-off)`}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Tasks marked pending await your review before completion.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={statusFilter === "signoff" ? "default" : "outline"}
+              onClick={() =>
+                setStatusFilter((cur) => (cur === "signoff" ? "all" : "signoff"))
+              }
+            >
+              {statusFilter === "signoff" ? "Show All Tasks" : "Filter Sign-Offs"}
+            </Button>
+          </div>
+          <div className="mt-3 space-y-2">
+            {pendingSignOffTasks.map((task) => (
+              <div
+                key={task.taskId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/70 px-3 py-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenTaskDetails(task.taskId)}
+                  className="min-w-0 flex-1 text-left hover:underline"
+                >
+                  <span className="block truncate text-sm font-medium">
+                    {task.title}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {`@${task.assignedTo} · ${task.taskId}`}
+                  </span>
+                </button>
+                <div className="flex items-center gap-2">
+                  {onRequestTaskChanges ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isMutating || signingOffTaskId === task.taskId}
+                      onClick={async () => {
+                        const reason = window.prompt(
+                          `Feedback for "${task.title}":`,
+                          "Please revise and resubmit.",
+                        );
+                        if (!reason) return;
+                        setSigningOffTaskId(task.taskId);
+                        try {
+                          await onRequestTaskChanges(task.taskId, reason);
+                        } finally {
+                          setSigningOffTaskId(null);
+                        }
+                      }}
+                    >
+                      Request Changes
+                    </Button>
+                  ) : null}
+                  {onApproveTask ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isMutating || signingOffTaskId === task.taskId}
+                      onClick={async () => {
+                        setSigningOffTaskId(task.taskId);
+                        try {
+                          await onApproveTask(task.taskId);
+                        } finally {
+                          setSigningOffTaskId(null);
+                        }
+                      }}
+                    >
+                      Approve & Done
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <section className="rounded-lg border border-border/80 bg-card/40 px-4 py-4 sm:px-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0 flex-1">
@@ -173,7 +275,7 @@ export function TasksPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {selectedTaskWorkspace.tasks.map((task) => {
+                {visibleTasks.map((task) => {
                   const updatedAt = resolveTaskUpdatedAt(
                     task.updatedAt,
                     task.createdAt,

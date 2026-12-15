@@ -242,6 +242,14 @@ export interface OpenClawUiService {
   ) => Promise<SessionHistoryResult>;
   renameSession?: (agentId?: string, title?: string, sessionRef?: string) => Promise<SessionSummary>;
   removeSession?: (agentId?: string, sessionRef?: string) => Promise<SessionRemoveResult>;
+  compactSession?: (
+    agentId?: string,
+    sessionRef?: string,
+  ) => Promise<{
+    applied: boolean;
+    compactedMessages: number;
+    summary?: string;
+  }>;
   createTask?: (
     actorId: string,
     options: {
@@ -367,11 +375,18 @@ export interface TaskCronDispatchResult {
 }
 
 export interface UiServerSettings {
+export interface AgentBudgetCap {
+  dailyLimitUsd?: number;
+  monthlyLimitUsd?: number;
+}
+
+export interface UiServerSettings {
   taskCronEnabled: boolean;
   maxInProgressMinutes: number;
   maxParallelFlows: number;
   taskDelegationStrategies: UiTaskDelegationStrategiesSettings;
   authentication: UiServerAuthenticationSettings;
+  agentBudgets?: Record<string, AgentBudgetCap>;
 }
 
 export interface UiBottomUpTaskDelegationStrategySettings {
@@ -414,6 +429,7 @@ export interface UiServerSettingsResponse {
   taskDelegationStrategies: UiTaskDelegationStrategiesSettings;
   authentication: UiAuthenticationSettingsResponse;
   ceoBootstrapPending: boolean;
+  agentBudgets?: Record<string, AgentBudgetCap>;
 }
 
 export type UiVersionSource = "npm" | "github-release" | "github-tag";
