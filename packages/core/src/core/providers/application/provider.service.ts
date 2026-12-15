@@ -958,7 +958,6 @@ export class ProviderService {
         ...agents,
         list,
       };
-    }
 
     const nextRoot: Record<string, unknown> = {
       ...root,
