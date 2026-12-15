@@ -374,7 +374,6 @@ export interface TaskCronDispatchResult {
   error?: string;
 }
 
-export interface UiServerSettings {
 export interface AgentBudgetCap {
   dailyLimitUsd?: number;
   monthlyLimitUsd?: number;
