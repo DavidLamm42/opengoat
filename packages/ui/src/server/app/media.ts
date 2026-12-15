@@ -95,20 +95,44 @@ export async function saveMediaItem(
     throw new Error(`Unsupported MIME type: ${mimeType}`);
   }
   const buffer = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
-  if (buffer.byteLength === 0 || buffer.byteLength > MAX_MEDIA_BYTES) {
+  return saveMediaBuffer(homeDir, {
+    filename: input.filename,
+    buffer,
+    mimeType,
+    caption: input.caption,
+    tag: input.tag,
+  });
+}
+
+export async function saveMediaBuffer(
+  homeDir: string,
+  input: {
+    filename?: string;
+    buffer: Buffer;
+    mimeType: string;
+    caption?: string;
+    tag?: string;
+  },
+): Promise<MediaItem> {
+  const mimeType = input.mimeType.toLowerCase().split(";")[0]?.trim() ?? "";
+  const ext = EXT_BY_MIME[mimeType];
+  if (!ext) {
+    throw new Error(`Unsupported MIME type: ${mimeType}`);
+  }
+  if (input.buffer.byteLength === 0 || input.buffer.byteLength > MAX_MEDIA_BYTES) {
     throw new Error("Image must be between 1 byte and 10 MB.");
   }
 
   const filename = sanitizeFilename(input.filename ?? "photo", ext);
   const dir = getMediaDir(homeDir);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, filename), buffer);
+  await writeFile(path.join(dir, filename), input.buffer);
 
   const item: MediaItem = {
     filename,
     url: `/api/media/${encodeURIComponent(filename)}`,
     mimeType,
-    sizeBytes: buffer.byteLength,
+    sizeBytes: input.buffer.byteLength,
     caption: (input.caption ?? "").trim(),
     tag: (input.tag ?? "general").trim() || "general",
     createdAt: new Date().toISOString(),

@@ -10,9 +10,23 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Camera, Copy, ImageIcon, Trash2, Upload } from "lucide-react";
+import {
+  Camera,
+  Copy,
+  ExternalLink,
+  ImageIcon,
+  Settings,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
+
+interface GooglePhotosStatus {
+  configured: boolean;
+  connected: boolean;
+  clientIdPreview?: string;
+}
 
 interface MediaItem {
   filename: string;
@@ -34,7 +48,30 @@ export function MediaPage(): ReactElement {
   const [uploadTag, setUploadTag] = useState<string>("product");
   const [uploadCaption, setUploadCaption] = useState<string>("");
   const [previewItem, setPreviewItem] = useState<MediaItem | null>(null);
+  const [gpStatus, setGpStatus] = useState<GooglePhotosStatus>({
+    configured: false,
+    connected: false,
+  });
+  const [gpConfigOpen, setGpConfigOpen] = useState(false);
+  const [gpClientId, setGpClientId] = useState("");
+  const [gpClientSecret, setGpClientSecret] = useState("");
+  const [gpSavingConfig, setGpSavingConfig] = useState(false);
+  const [gpPickerSessionId, setGpPickerSessionId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const redirectUri = `${window.location.origin}/api/media/google-photos/callback`;
+
+  const loadGooglePhotosStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/media/google-photos/status");
+      if (res.ok) {
+        const data = (await res.json()) as GooglePhotosStatus;
+        setGpStatus(data);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
 
   const loadMedia = useCallback(async () => {
     setIsLoading(true);
@@ -54,7 +91,110 @@ export function MediaPage(): ReactElement {
 
   useEffect(() => {
     void loadMedia();
-  }, [loadMedia]);
+    void loadGooglePhotosStatus();
+  }, [loadMedia, loadGooglePhotosStatus]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.data && typeof event.data === "object" && (event.data as { type?: string }).type === "google-photos-connected") {
+        toast.success("Google Photos connected!");
+        setGpConfigOpen(false);
+        void loadGooglePhotosStatus();
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [loadGooglePhotosStatus]);
+
+  useEffect(() => {
+    if (!gpPickerSessionId) return;
+    const interval = window.setInterval(async () => {
+      try {
+        const res = await fetch(
+          `/api/media/google-photos/picker/session/${encodeURIComponent(gpPickerSessionId)}?tag=${encodeURIComponent(uploadTag)}`,
+        );
+        const data = (await res.json()) as {
+          done?: boolean;
+          importedCount?: number;
+          items?: MediaItem[];
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error ?? "Google Photos import failed.");
+        }
+        if (data.done) {
+          setGpPickerSessionId(null);
+          if (Array.isArray(data.items) && data.items.length > 0) {
+            setItems((prev) => [...data.items!, ...prev]);
+          }
+          toast.success(
+            data.importedCount
+              ? `Imported ${data.importedCount} photo(s) from Google Photos.`
+              : "Google Photos picker closed.",
+          );
+        }
+      } catch (err) {
+        setGpPickerSessionId(null);
+        toast.error(err instanceof Error ? err.message : "Google Photos polling error.");
+      }
+    }, 2500);
+    return () => window.clearInterval(interval);
+  }, [gpPickerSessionId, uploadTag]);
+
+  const handleOpenGooglePhotos = async () => {
+    if (!gpStatus.connected) {
+      setGpConfigOpen(true);
+      return;
+    }
+    try {
+      const res = await fetch("/api/media/google-photos/picker/session", {
+        method: "POST",
+      });
+      const data = (await res.json()) as {
+        sessionId?: string;
+        pickerUri?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.sessionId || !data.pickerUri) {
+        throw new Error(data.error ?? "Could not start Google Photos Picker.");
+      }
+      setGpPickerSessionId(data.sessionId);
+      window.open(data.pickerUri, "_blank", "noopener,noreferrer");
+      toast.info("Select photos in the Google Photos tab and click Done.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Google Photos failed.");
+    }
+  };
+
+  const handleSaveAndConnectGooglePhotos = async () => {
+    setGpSavingConfig(true);
+    try {
+      if (gpClientId.trim() && gpClientSecret.trim()) {
+        const cfgRes = await fetch("/api/media/google-photos/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clientId: gpClientId.trim(),
+            clientSecret: gpClientSecret.trim(),
+          }),
+        });
+        const cfgData = (await cfgRes.json()) as { error?: string };
+        if (!cfgRes.ok) {
+          throw new Error(cfgData.error ?? "Failed to save OAuth config.");
+        }
+      }
+      const urlRes = await fetch("/api/media/google-photos/auth-url");
+      const urlData = (await urlRes.json()) as { authUrl?: string; error?: string };
+      if (!urlRes.ok || !urlData.authUrl) {
+        throw new Error(urlData.error ?? "Failed to build Google auth URL.");
+      }
+      window.open(urlData.authUrl, "google_photos_oauth", "width=540,height=680");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to connect Google Photos.");
+    } finally {
+      setGpSavingConfig(false);
+    }
+  };
 
   const filteredItems = useMemo(() => {
     if (selectedTag === "all") return items;
@@ -176,6 +316,32 @@ export function MediaPage(): ReactElement {
               )}
               {isUploading ? "Uploading..." : "Take Photo / Upload"}
             </Button>
+            <Button
+              type="button"
+              size="lg"
+              variant="outline"
+              className="h-10 w-full gap-2 sm:w-auto"
+              disabled={Boolean(gpPickerSessionId)}
+              onClick={() => void handleOpenGooglePhotos()}
+            >
+              <ExternalLink className="size-4" />
+              {gpPickerSessionId
+                ? "Waiting for Google Photos..."
+                : gpStatus.connected
+                  ? "Import from Google Photos"
+                  : "Connect Google Photos"}
+            </Button>
+            {gpStatus.connected ? (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                title="Google Photos settings"
+                onClick={() => setGpConfigOpen(true)}
+              >
+                <Settings className="size-4" />
+              </Button>
+            ) : null}
           </div>
         </div>
 
@@ -242,6 +408,96 @@ export function MediaPage(): ReactElement {
           ))}
         </div>
       )}
+
+      <Dialog open={gpConfigOpen} onOpenChange={setGpConfigOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Google Photos Integration</DialogTitle>
+            <DialogDescription>
+              Connect your Google account via the Google Photos Picker API to import photos directly into the studio library.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-border/70 bg-muted/30 p-3">
+              <p className="font-medium text-foreground">Authorized Redirect URI (for Google Cloud Console)</p>
+              <div className="mt-1 flex items-center gap-2">
+                <code className="flex-1 truncate rounded bg-background px-2 py-1 text-[11px]">
+                  {redirectUri}
+                </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(redirectUri);
+                    toast.success("Copied Redirect URI.");
+                  }}
+                >
+                  Copy
+                </Button>
+              </div>
+              <p className="mt-1.5 text-muted-foreground">
+                Enable the <strong>Google Photos Picker API</strong> in Google Cloud Console and add this redirect URI to your OAuth 2.0 Web Client.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">
+                {gpStatus.configured
+                  ? `OAuth Client ID (configured: ${gpStatus.clientIdPreview})`
+                  : "OAuth Client ID"}
+              </label>
+              <Input
+                placeholder="1234567890-abc.apps.googleusercontent.com"
+                value={gpClientId}
+                onChange={(e) => setGpClientId(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">OAuth Client Secret</label>
+              <Input
+                type="password"
+                placeholder="GOCSPX-..."
+                value={gpClientSecret}
+                onChange={(e) => setGpClientSecret(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter className="flex-wrap justify-between gap-2 sm:justify-between">
+            {gpStatus.connected ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={async () => {
+                  await fetch("/api/media/google-photos/disconnect", { method: "POST" });
+                  toast.success("Disconnected Google Photos.");
+                  void loadGooglePhotosStatus();
+                }}
+              >
+                Disconnect
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setGpConfigOpen(false)}
+              >
+                Close
+              </Button>
+              <Button
+                type="button"
+                disabled={gpSavingConfig || (!gpStatus.configured && (!gpClientId.trim() || !gpClientSecret.trim()))}
+                onClick={() => void handleSaveAndConnectGooglePhotos()}
+              >
+                {gpSavingConfig ? "Connecting..." : "Save & Connect Google"}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={previewItem !== null} onOpenChange={(open) => !open && setPreviewItem(null)}>
         <DialogContent className="max-w-lg">

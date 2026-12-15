@@ -91,6 +91,15 @@ import {
   saveMediaItem,
 } from "./media.js";
 import {
+  buildGooglePhotosAuthUrl,
+  createGooglePhotosPickerSession,
+  disconnectGooglePhotos,
+  exchangeGooglePhotosCode,
+  getGooglePhotosStatus,
+  pollAndImportGooglePhotosSession,
+  saveGooglePhotosConfig,
+} from "./google-photos.js";
+import {
   getBudgetSummary,
   getLiveActivityFeed,
   listOpenClawCronJobs,
@@ -2522,6 +2531,93 @@ export function registerApiRoutes(
       });
     },
   );
+
+  app.get("/api/media/google-photos/status", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      return await getGooglePhotosStatus(service.getHomeDir());
+    });
+  });
+
+  app.post<{ Body: { clientId?: string; clientSecret?: string } }>(
+    "/api/media/google-photos/config",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        await saveGooglePhotosConfig(service.getHomeDir(), {
+          clientId: request.body?.clientId ?? "",
+          clientSecret: request.body?.clientSecret ?? "",
+        });
+        return await getGooglePhotosStatus(service.getHomeDir());
+      });
+    },
+  );
+
+  app.get("/api/media/google-photos/auth-url", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const protoHeader = request.headers["x-forwarded-proto"];
+      const proto =
+        typeof protoHeader === "string"
+          ? protoHeader.split(",")[0]?.trim() || request.protocol
+          : request.protocol;
+      const hostHeader =
+        request.headers["x-forwarded-host"] ?? request.headers.host ?? "127.0.0.1:19123";
+      const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+      const redirectUri = `${proto}://${host}/api/media/google-photos/callback`;
+      return await buildGooglePhotosAuthUrl(service.getHomeDir(), redirectUri);
+    });
+  });
+
+  app.get<{ Querystring: { code?: string; error?: string } }>(
+    "/api/media/google-photos/callback",
+    async (request, reply) => {
+      if (request.query.error) {
+        reply.type("text/html; charset=utf-8");
+        return `<!doctype html><html><body><p>Google Photos authorization failed: ${String(request.query.error)}</p><script>window.close();</script></body></html>`;
+      }
+      const code = request.query.code?.trim();
+      if (!code) {
+        reply.code(400);
+        return { error: "Missing OAuth authorization code." };
+      }
+      const protoHeader = request.headers["x-forwarded-proto"];
+      const proto =
+        typeof protoHeader === "string"
+          ? protoHeader.split(",")[0]?.trim() || request.protocol
+          : request.protocol;
+      const hostHeader =
+        request.headers["x-forwarded-host"] ?? request.headers.host ?? "127.0.0.1:19123";
+      const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+      const redirectUri = `${proto}://${host}/api/media/google-photos/callback`;
+      await exchangeGooglePhotosCode(service.getHomeDir(), code, redirectUri);
+      reply.type("text/html; charset=utf-8");
+      return `<!doctype html><html><body><p>Google Photos connected! You can close this window.</p><script>if (window.opener) { window.opener.postMessage({ type: "google-photos-connected" }, "*"); window.close(); } else { window.location.href = "/media"; }</script></body></html>`;
+    },
+  );
+
+  app.post("/api/media/google-photos/disconnect", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      await disconnectGooglePhotos(service.getHomeDir());
+      return await getGooglePhotosStatus(service.getHomeDir());
+    });
+  });
+
+  app.post("/api/media/google-photos/picker/session", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      return await createGooglePhotosPickerSession(service.getHomeDir());
+    });
+  });
+
+  app.get<{
+    Params: { sessionId: string };
+    Querystring: { tag?: string };
+  }>("/api/media/google-photos/picker/session/:sessionId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      return await pollAndImportGooglePhotosSession(
+        service.getHomeDir(),
+        request.params.sessionId,
+        { tag: request.query.tag },
+      );
+    });
+  });
 
   app.get<{ Querystring: { limit?: string } }>(
     "/api/activity",
