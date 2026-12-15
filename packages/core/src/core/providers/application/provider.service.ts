@@ -902,21 +902,35 @@ export class ProviderService {
 
     let nextAgents: Record<string, unknown>;
     if (usesEntriesMap) {
-      const entries = asRecord(agents.entries);
-      const existing = asRecord(entries[normalizedTarget]);
-      nextAgents = {
-        ...agents,
-        entries: {
-          ...entries,
-          [normalizedTarget]: {
-            ...existing,
-            name: options.displayName,
-            workspace: options.workspaceDir,
-            agentDir: options.internalConfigDir,
+      const patchParams: Record<string, unknown> = {
+        raw: `${JSON.stringify(
+          {
+            agents: {
+              entries: {
+                [normalizedTarget]: {
+                  name: options.displayName,
+                  workspace: options.workspaceDir,
+                  agentDir: options.internalConfigDir,
+                },
+              },
+            },
           },
-        },
+          null,
+          2,
+        )}\n`,
       };
-    } else {
+      const hash = configPayload.hash;
+      if (typeof hash === "string" && hash.trim().length > 0) {
+        patchParams.baseHash = hash.trim();
+      }
+      await this.callGatewayMethod(options.env, "config.patch", patchParams);
+
+      return {
+        code: 0,
+        stdout: "created via OpenClaw gateway config.patch",
+        stderr: "",
+      };
+    }
       const list = Array.isArray(agents.list) ? [...agents.list] : [];
       const index = list.findIndex((entry) => {
         const id = normalizeAgentId(asRecord(entry).id as string);
@@ -992,7 +1006,7 @@ export class ProviderService {
 
     let nextAgents: Record<string, unknown>;
     if (usesEntriesMap) {
-      const entries = { ...asRecord(agents.entries) };
+      const entries = asRecord(agents.entries);
       if (!(normalizedTarget in entries)) {
         return {
           code: 0,
@@ -1000,10 +1014,29 @@ export class ProviderService {
           stderr: "",
         };
       }
-      delete entries[normalizedTarget];
-      nextAgents = {
-        ...agents,
-        entries,
+      const patchParams: Record<string, unknown> = {
+        raw: `${JSON.stringify(
+          {
+            agents: {
+              entries: {
+                [normalizedTarget]: null,
+              },
+            },
+          },
+          null,
+          2,
+        )}\n`,
+      };
+      const hash = configPayload.hash;
+      if (typeof hash === "string" && hash.trim().length > 0) {
+        patchParams.baseHash = hash.trim();
+      }
+      await this.callGatewayMethod(env, "config.patch", patchParams);
+
+      return {
+        code: 0,
+        stdout: "deleted via OpenClaw gateway config.patch",
+        stderr: "",
       };
     } else {
       const list = Array.isArray(agents.list) ? [...agents.list] : [];
