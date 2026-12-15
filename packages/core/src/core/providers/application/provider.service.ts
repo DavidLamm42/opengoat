@@ -1077,7 +1077,7 @@ export class ProviderService {
       if (options.expectFinal) {
         args.push("--expect-final");
       }
-      const res = await this.commandRunner.run({
+      const res = await executeCommand({
         command: "openclaw",
         args,
         env,
