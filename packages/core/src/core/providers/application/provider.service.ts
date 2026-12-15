@@ -443,6 +443,18 @@ export class ProviderService {
         onStdout: options.onStdout,
         onStderr: options.onStderr
       });
+      if (
+        result.code !== 0 &&
+        provider.id === OPENCLAW_PROVIDER_ID &&
+        isOpenClawGatewayOwnershipConflict(result.stdout, result.stderr)
+      ) {
+        result = await this.createProviderAgentViaGateway(normalizedAgentId, {
+          displayName: options.displayName,
+          workspaceDir: options.workspaceDir,
+          internalConfigDir: options.internalConfigDir,
+          env,
+        });
+      }
     } catch (error) {
       if (
         error instanceof ProviderCommandNotFoundError &&
@@ -491,6 +503,13 @@ export class ProviderService {
         onStdout: options.onStdout,
         onStderr: options.onStderr
       });
+      if (
+        result.code !== 0 &&
+        provider.id === OPENCLAW_PROVIDER_ID &&
+        isOpenClawGatewayOwnershipConflict(result.stdout, result.stderr)
+      ) {
+        result = await this.deleteProviderAgentViaGateway(normalizedAgentId, env);
+      }
     } catch (error) {
       if (
         error instanceof ProviderCommandNotFoundError &&
@@ -870,41 +889,66 @@ export class ProviderService {
 
     const root = asRecord(rawConfig);
     const agents = asRecord(root.agents);
-    const list = Array.isArray(agents.list) ? [...agents.list] : [];
     const normalizedTarget = normalizeAgentId(agentId);
     if (!normalizedTarget) {
       throw new Error("Agent id cannot be empty.");
     }
 
-    const index = list.findIndex((entry) => {
-      const id = normalizeAgentId(asRecord(entry).id as string);
-      return id === normalizedTarget;
-    });
-    const nextEntry: Record<string, unknown> = {
-      ...(index >= 0 ? asRecord(list[index]) : {}),
-      id: normalizedTarget,
-      name: options.displayName,
-      workspace: options.workspaceDir,
-      agentDir: options.internalConfigDir,
-      sandbox: {
-        mode: "off",
-      },
-      tools: {
-        allow: ["*"],
-      },
-    };
-    if (index >= 0) {
-      list[index] = nextEntry;
+    const usesEntriesMap =
+      agents.entries !== undefined &&
+      typeof agents.entries === "object" &&
+      agents.entries !== null &&
+      !Array.isArray(agents.entries);
+
+    let nextAgents: Record<string, unknown>;
+    if (usesEntriesMap) {
+      const entries = asRecord(agents.entries);
+      const existing = asRecord(entries[normalizedTarget]);
+      nextAgents = {
+        ...agents,
+        entries: {
+          ...entries,
+          [normalizedTarget]: {
+            ...existing,
+            name: options.displayName,
+            workspace: options.workspaceDir,
+            agentDir: options.internalConfigDir,
+          },
+        },
+      };
     } else {
-      list.push(nextEntry);
+      const list = Array.isArray(agents.list) ? [...agents.list] : [];
+      const index = list.findIndex((entry) => {
+        const id = normalizeAgentId(asRecord(entry).id as string);
+        return id === normalizedTarget;
+      });
+      const nextEntry: Record<string, unknown> = {
+        ...(index >= 0 ? asRecord(list[index]) : {}),
+        id: normalizedTarget,
+        name: options.displayName,
+        workspace: options.workspaceDir,
+        agentDir: options.internalConfigDir,
+        sandbox: {
+          mode: "off",
+        },
+        tools: {
+          allow: ["*"],
+        },
+      };
+      if (index >= 0) {
+        list[index] = nextEntry;
+      } else {
+        list.push(nextEntry);
+      }
+      nextAgents = {
+        ...agents,
+        list,
+      };
     }
 
     const nextRoot: Record<string, unknown> = {
       ...root,
-      agents: {
-        ...agents,
-        list,
-      },
+      agents: nextAgents,
     };
     const applyParams: Record<string, unknown> = {
       raw: `${JSON.stringify(nextRoot, null, 2)}\n`,
@@ -940,26 +984,50 @@ export class ProviderService {
 
     const root = asRecord(rawConfig);
     const agents = asRecord(root.agents);
-    const list = Array.isArray(agents.list) ? [...agents.list] : [];
-    const nextList = list.filter((entry) => {
-      const id = normalizeAgentId(asRecord(entry).id as string);
-      return id !== normalizedTarget;
-    });
+    const usesEntriesMap =
+      agents.entries !== undefined &&
+      typeof agents.entries === "object" &&
+      agents.entries !== null &&
+      !Array.isArray(agents.entries);
 
-    if (nextList.length === list.length) {
-      return {
-        code: 0,
-        stdout: "agent already absent in OpenClaw config",
-        stderr: "",
+    let nextAgents: Record<string, unknown>;
+    if (usesEntriesMap) {
+      const entries = { ...asRecord(agents.entries) };
+      if (!(normalizedTarget in entries)) {
+        return {
+          code: 0,
+          stdout: "agent already absent in OpenClaw config",
+          stderr: "",
+        };
+      }
+      delete entries[normalizedTarget];
+      nextAgents = {
+        ...agents,
+        entries,
+      };
+    } else {
+      const list = Array.isArray(agents.list) ? [...agents.list] : [];
+      const nextList = list.filter((entry) => {
+        const id = normalizeAgentId(asRecord(entry).id as string);
+        return id !== normalizedTarget;
+      });
+
+      if (nextList.length === list.length) {
+        return {
+          code: 0,
+          stdout: "agent already absent in OpenClaw config",
+          stderr: "",
+        };
+      }
+      nextAgents = {
+        ...agents,
+        list: nextList,
       };
     }
 
     const nextRoot: Record<string, unknown> = {
       ...root,
-      agents: {
-        ...agents,
-        list: nextList,
-      },
+      agents: nextAgents,
     };
     const applyParams: Record<string, unknown> = {
       raw: `${JSON.stringify(nextRoot, null, 2)}\n`,
@@ -1950,4 +2018,16 @@ function createProviderSessionBindingsShape(params: {
     updatedAt: params.updatedAt,
     bindings: {},
   };
+}
+
+function isOpenClawGatewayOwnershipConflict(
+  stdout: string,
+  stderr: string,
+): boolean {
+  const combined = `${stdout}\n${stderr}`.toLowerCase();
+  return (
+    combined.includes("exclusive offline state ownership") ||
+    combined.includes("requires exclusive offline") ||
+    combined.includes("stop the gateway")
+  );
 }

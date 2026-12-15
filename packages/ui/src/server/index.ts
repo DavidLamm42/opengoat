@@ -10,7 +10,8 @@ async function main(): Promise<void> {
 
   const server = await createOpenGoatUiServer({
     mode,
-    logger: true
+    logger: true,
+    deferInitialize: true,
   });
 
   const listenResult = await listenWithPortFallback(server, {

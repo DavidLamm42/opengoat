@@ -527,6 +527,7 @@ export interface OpenGoatUiServerOptions {
   mode?: "development" | "production";
   service?: OpenClawUiService;
   attachFrontend?: boolean;
+  deferInitialize?: boolean;
 }
 
 export interface RegisterApiRoutesDeps {

@@ -33,7 +33,21 @@ export async function createOpenGoatUiServer(
   }
 
   if (typeof service.initialize === "function") {
-    await service.initialize();
+    if (options.deferInitialize) {
+      void service.initialize().then(
+        () => {
+          app.log.info("OpenGoat background initialization completed.");
+        },
+        (error) => {
+          app.log.error(
+            { err: error },
+            "OpenGoat background initialization failed.",
+          );
+        },
+      );
+    } else {
+      await service.initialize();
+    }
   }
 
   const logs = createUiLogBuffer(service);
