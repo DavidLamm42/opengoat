@@ -2118,7 +2118,7 @@ export function DashboardPage(): ReactElement {
       return;
     }
 
-    const hydrationKey = `${activeChatContext.agentId}:${activeChatContext.historyRef}`;
+    const hydrationKey = `${activeChatContext.chatKey}:${activeChatContext.historyRef}`;
     if (hydratedSessionIdsRef.current.has(hydrationKey)) {
       return;
     }
@@ -3703,7 +3703,7 @@ export function DashboardPage(): ReactElement {
         : text
       : `Sent ${images.length} image${images.length === 1 ? "" : "s"}.`;
 
-    const hydrationKey = `${activeChatContext.agentId}:${activeChatContext.sessionRef}`;
+    const hydrationKey = `${activeChatContext.chatKey}:${activeChatContext.sessionRef}`;
     const chatKey = activeChatContext.chatKey;
     appendSessionMessage(activeChatContext.chatKey, hydrationKey, {
       id: `${activeChatContext.chatKey}:user:${Date.now()}`,
@@ -5867,7 +5867,7 @@ export function DashboardPage(): ReactElement {
                                     "",
                                     ...sessionMessages.map(
                                       (m) =>
-                                        `### ${m.role === "user" ? "Founder" : activeChatContext.agentId}\n\n${m.text}`,
+                                        `### ${m.role === "user" ? "Founder" : activeChatContext.agentId}\n\n${m.content}`,
                                     ),
                                   ].join("\n\n");
                                   try {
