@@ -342,6 +342,19 @@ export async function updateUiTaskStatus(
   throw new Error("Task status updates are unavailable on this runtime.");
 }
 
+export async function assignUiTask(
+  service: OpenClawUiService,
+  actorId: string,
+  taskId: string,
+  assignedTo: string,
+): Promise<TaskRecord> {
+  if (typeof service.assignTask === "function") {
+    return service.assignTask(actorId, taskId, assignedTo);
+  }
+
+  throw new Error("Task reassignment is unavailable on this runtime.");
+}
+
 export async function addUiTaskBlocker(
   service: OpenClawUiService,
   actorId: string,

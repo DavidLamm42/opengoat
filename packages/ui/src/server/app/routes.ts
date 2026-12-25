@@ -47,6 +47,7 @@ import {
   addUiTaskArtifact,
   addUiTaskBlocker,
   addUiTaskWorklog,
+  assignUiTask,
   buildProjectSessionRef,
   buildWorkspaceSessionRef,
   createUiTask,
@@ -89,6 +90,7 @@ import {
   listMediaItems,
   readMediaFile,
   saveMediaItem,
+  updateMediaItem,
 } from "./media.js";
 import {
   buildGooglePhotosAuthUrl,
@@ -265,40 +267,61 @@ export function registerApiRoutes(
     },
   );
 
-  app.post<{ Body: { path?: string; content?: string } }>(
-    "/api/wiki/page",
-    async (request, reply) => {
-      return safeReply(reply, async () => {
-        if (typeof request.body?.content !== "string") {
-          reply.code(400);
-          return {
-            error: "content is required",
-          };
-        }
+  const upsertWikiPageHandler = async (
+    request: { body?: { path?: string; content?: string } },
+    reply: FastifyReply,
+  ) => {
+    return safeReply(reply, async () => {
+      if (typeof request.body?.content !== "string") {
+        reply.code(400);
+        return {
+          error: "content is required",
+        };
+      }
 
-        const resolved = await updateWikiPageByPath(
+      let resolved: Awaited<ReturnType<typeof updateWikiPageByPath>>;
+      try {
+        resolved = await updateWikiPageByPath(
           service.getHomeDir(),
           request.body?.path,
           request.body.content,
         );
-        if (!resolved.page) {
-          reply.code(404);
-          return {
-            error: resolved.pages.length
-              ? `Wiki page not found for path "${resolved.requestedPath || "/"}".`
-              : "No wiki markdown files were found.",
-            wikiRoot: resolved.wikiRoot,
-            pages: resolved.pages,
-            requestedPath: resolved.requestedPath,
-          };
-        }
-
+      } catch (err) {
+        reply.code(400);
         return {
-          ...resolved,
-          message: `Wiki page "${resolved.page.path || "/"}" updated.`,
+          error: err instanceof Error ? err.message : "Invalid wiki page path.",
         };
-      });
-    },
+      }
+
+      if (!resolved.page) {
+        reply.code(404);
+        return {
+          error: resolved.pages.length
+            ? `Wiki page not found for path "${resolved.requestedPath || "/"}".`
+            : "No wiki markdown files were found.",
+          wikiRoot: resolved.wikiRoot,
+          pages: resolved.pages,
+          requestedPath: resolved.requestedPath,
+        };
+      }
+
+      return {
+        ...resolved,
+        message: resolved.created
+          ? `Wiki page "${resolved.page.path || "/"}" created.`
+          : `Wiki page "${resolved.page.path || "/"}" updated.`,
+      };
+    });
+  };
+
+  app.post<{ Body: { path?: string; content?: string } }>(
+    "/api/wiki/page",
+    upsertWikiPageHandler,
+  );
+
+  app.put<{ Body: { path?: string; content?: string } }>(
+    "/api/wiki/page",
+    upsertWikiPageHandler,
   );
 
   app.delete<{ Querystring: { path?: string } }>(
@@ -774,6 +797,9 @@ export function registerApiRoutes(
           },
         },
         authentication: nextAuthentication,
+        ...(currentSettings.agentBudgets
+          ? { agentBudgets: currentSettings.agentBudgets }
+          : {}),
       };
       await deps.updateSettings(nextSettings);
 
@@ -1756,6 +1782,35 @@ export function registerApiRoutes(
     }
   );
 
+  app.post<{ Params: { taskId: string }; Body: { actorId?: string; assignedTo?: string } }>(
+    "/api/tasks/:taskId/assign",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const actorId = request.body?.actorId?.trim() || DEFAULT_AGENT_ID;
+        const taskId = request.params.taskId?.trim();
+        const assignedTo = request.body?.assignedTo?.trim();
+        if (!taskId) {
+          reply.code(400);
+          return {
+            error: "taskId is required",
+          };
+        }
+        if (!assignedTo) {
+          reply.code(400);
+          return {
+            error: "assignedTo is required",
+          };
+        }
+
+        const task = await assignUiTask(service, actorId, taskId, assignedTo);
+        return {
+          task,
+          message: `Task "${task.taskId}" assigned to @${task.assignedTo}.`,
+        };
+      });
+    },
+  );
+
   app.post<{ Params: { taskId: string }; Body: { actorId?: string; content?: string } }>(
     "/api/tasks/:taskId/blocker",
     async (request, reply) => {
@@ -2519,6 +2574,30 @@ export function registerApiRoutes(
     },
   );
 
+  app.patch<{
+    Params: { filename: string };
+    Body: { caption?: string; tag?: string };
+  }>("/api/media/:filename", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const updated = await updateMediaItem(
+        service.getHomeDir(),
+        request.params.filename,
+        {
+          caption: request.body?.caption,
+          tag: request.body?.tag,
+        },
+      );
+      if (!updated) {
+        reply.code(404);
+        return { error: "Media item not found." };
+      }
+      return {
+        item: updated,
+        message: "Media metadata updated.",
+      };
+    });
+  });
+
   app.delete<{ Params: { filename: string } }>(
     "/api/media/:filename",
     async (request, reply) => {
@@ -2691,11 +2770,38 @@ export function registerApiRoutes(
           maxInProgressMinutes: settings.maxInProgressMinutes,
           maxParallelFlows: settings.maxParallelFlows,
           strategies: settings.taskDelegationStrategies,
+          lastCycle: deps.taskCronScheduler?.getLastCycleResult?.() ?? null,
         },
         cronJobs,
       };
     });
   });
+
+  app.post<{ Body: { enabled?: unknown } }>(
+    "/api/automations/toggle",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const parsed = parseTaskCronEnabled(request.body?.enabled);
+        if (parsed === undefined) {
+          reply.code(400);
+          return { error: "enabled must be true or false." };
+        }
+        const current = await deps.getSettings();
+        const nextSettings: UiServerSettings = {
+          ...current,
+          taskCronEnabled: parsed,
+        };
+        await deps.updateSettings(nextSettings);
+        return {
+          ok: true,
+          enabled: parsed,
+          message: parsed
+            ? "Autonomous task cycle enabled."
+            : "Autonomous task cycle paused.",
+        };
+      });
+    },
+  );
 
   app.post("/api/automations/run", async (_request, reply) => {
     return safeReply(reply, async () => {
@@ -2718,6 +2824,13 @@ export function registerApiRoutes(
           topDown: settings.taskDelegationStrategies.topDown,
           bottomUp: settings.taskDelegationStrategies.bottomUp,
         },
+      });
+      deps.taskCronScheduler?.recordCycleResult?.(result);
+      deps.logs.append({
+        timestamp: new Date().toISOString(),
+        level: result.failed > 0 ? "warn" : "info",
+        source: "opengoat",
+        message: `[automations] manual cycle completed scanned=${result.scannedTasks} todo=${result.todoTasks} doing=${result.doingTasks ?? 0} blocked=${result.blockedTasks} inactive=${result.inactiveAgents} sent=${result.sent} failed=${result.failed}`,
       });
       return { ok: true, result };
     });

@@ -1015,6 +1015,15 @@ export class OpenGoatService {
     );
   }
 
+  public async assignTask(
+    actorId: string,
+    taskId: string,
+    assignedTo: string,
+  ): Promise<TaskRecord> {
+    const paths = this.pathsProvider.getPaths();
+    return this.boardService.assignTask(paths, actorId, taskId, assignedTo);
+  }
+
   public async addTaskBlocker(
     actorId: string,
     taskId: string,

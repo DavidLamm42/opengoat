@@ -7,9 +7,32 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Clock3, Play, RefreshCw, Settings } from "lucide-react";
+import { Clock3, Pause, Play, RefreshCw, Settings } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { toast } from "sonner";
+
+interface AutomationCycleDispatch {
+  kind: string;
+  targetAgentId: string;
+  sessionRef: string;
+  taskId?: string;
+  subjectAgentId?: string;
+  message?: string;
+  ok: boolean;
+  error?: string;
+}
+
+interface AutomationCycleSummary {
+  ranAt: string;
+  scannedTasks: number;
+  todoTasks: number;
+  doingTasks?: number;
+  blockedTasks: number;
+  inactiveAgents: number;
+  sent: number;
+  failed: number;
+  dispatches?: AutomationCycleDispatch[];
+}
 
 interface AutomationsResponse {
   taskCron: {
@@ -24,6 +47,7 @@ interface AutomationsResponse {
         inactiveAgentNotificationTarget: string;
       };
     };
+    lastCycle?: AutomationCycleSummary | null;
   };
   cronJobs: Array<{
     id: string;
@@ -47,6 +71,7 @@ export function AutomationsPage({
   const [data, setData] = useState<AutomationsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRunningCycle, setIsRunningCycle] = useState(false);
+  const [isToggling, setIsToggling] = useState(false);
   const [runningJobId, setRunningJobId] = useState<string | null>(null);
 
   const loadAutomations = useCallback(async () => {
@@ -71,15 +96,57 @@ export function AutomationsPage({
     void loadAutomations();
   }, [loadAutomations]);
 
+  const handleToggleEnabled = async () => {
+    if (!data) return;
+    const nextEnabled = !data.taskCron.enabled;
+    setIsToggling(true);
+    try {
+      const res = await fetch("/api/automations/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        enabled?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error ?? "Failed to toggle autonomous cycle.");
+      }
+      toast.success(
+        json.message ??
+          (nextEnabled
+            ? "Autonomous task cycle enabled."
+            : "Autonomous task cycle paused."),
+      );
+      await loadAutomations();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Toggle failed.");
+    } finally {
+      setIsToggling(false);
+    }
+  };
+
   const handleRunCycle = async () => {
     setIsRunningCycle(true);
     try {
       const res = await fetch("/api/automations/run", { method: "POST" });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        result?: AutomationCycleSummary;
+        error?: string;
+      };
       if (!res.ok) {
         throw new Error(json.error ?? "Failed to run task cycle.");
       }
-      toast.success("Autonomous task cycle completed.");
+      const r = json.result;
+      toast.success(
+        r
+          ? `Cycle scanned ${r.scannedTasks} tasks · sent ${r.sent} dispatch(es)${r.failed ? ` · ${r.failed} failed` : ""}.`
+          : "Autonomous task cycle completed.",
+      );
       await loadAutomations();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Run failed.");
@@ -107,6 +174,8 @@ export function AutomationsPage({
       setRunningJobId(null);
     }
   };
+
+  const lastCycle = data?.taskCron.lastCycle ?? null;
 
   return (
     <section className="space-y-4">
@@ -138,7 +207,7 @@ export function AutomationsPage({
       </div>
 
       <Card className="border-border/80 bg-card/40">
-        <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
               <Clock3 className="size-4 text-primary" />
@@ -148,10 +217,29 @@ export function AutomationsPage({
               Periodically checks open tasks and inactive agents to keep studio work moving.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant={data?.taskCron.enabled ? "default" : "secondary"}>
               {data?.taskCron.enabled ? "Enabled" : "Paused"}
             </Badge>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isToggling || isLoading || !data}
+              onClick={() => void handleToggleEnabled()}
+            >
+              {data?.taskCron.enabled ? (
+                <>
+                  <Pause className="mr-1.5 size-3.5" />
+                  {isToggling ? "Pausing..." : "Pause"}
+                </>
+              ) : (
+                <>
+                  <Play className="mr-1.5 size-3.5" />
+                  {isToggling ? "Enabling..." : "Enable"}
+                </>
+              )}
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -164,35 +252,87 @@ export function AutomationsPage({
           </div>
         </CardHeader>
         {data ? (
-          <CardContent className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                Top-Down Strategy
-              </p>
-              <p className="mt-1 text-sm font-medium">
-                {data.taskCron.strategies.topDown.enabled
-                  ? `Active (threshold: ${data.taskCron.strategies.topDown.openTasksThreshold})`
-                  : "Disabled"}
-              </p>
+          <CardContent className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-lg border border-border/60 bg-background/40 p-3">
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  Top-Down Strategy
+                </p>
+                <p className="mt-1 text-sm font-medium">
+                  {data.taskCron.strategies.topDown.enabled
+                    ? `Active (threshold: ${data.taskCron.strategies.topDown.openTasksThreshold})`
+                    : "Disabled"}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border/60 bg-background/40 p-3">
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  Bottom-Up Follow-Up
+                </p>
+                <p className="mt-1 text-sm font-medium">
+                  {data.taskCron.strategies.bottomUp.enabled
+                    ? `Active (${data.taskCron.strategies.bottomUp.maxInactivityMinutes}m)`
+                    : "Disabled"}
+                </p>
+              </div>
+              <div className="rounded-lg border border-border/60 bg-background/40 p-3">
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  Parallel Flows
+                </p>
+                <p className="mt-1 text-sm font-medium">
+                  {`Max ${data.taskCron.maxParallelFlows} · ${data.taskCron.maxInProgressMinutes}m timeout`}
+                </p>
+              </div>
             </div>
-            <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                Bottom-Up Follow-Up
-              </p>
-              <p className="mt-1 text-sm font-medium">
-                {data.taskCron.strategies.bottomUp.enabled
-                  ? `Active (${data.taskCron.strategies.bottomUp.maxInactivityMinutes}m)`
-                  : "Disabled"}
-              </p>
-            </div>
-            <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                Parallel Flows
-              </p>
-              <p className="mt-1 text-sm font-medium">
-                {`Max ${data.taskCron.maxParallelFlows} · ${data.taskCron.maxInProgressMinutes}m timeout`}
-              </p>
-            </div>
+
+            {lastCycle ? (
+              <div className="space-y-2 rounded-lg border border-border/70 bg-background/40 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">
+                    {`Last Cycle (${new Date(lastCycle.ranAt).toLocaleString()})`}
+                  </span>
+                  <span className="font-mono text-muted-foreground">
+                    {`scanned=${lastCycle.scannedTasks} · todo=${lastCycle.todoTasks} · doing=${lastCycle.doingTasks ?? 0} · blocked=${lastCycle.blockedTasks} · inactive=${lastCycle.inactiveAgents} · sent=${lastCycle.sent} · failed=${lastCycle.failed}`}
+                  </span>
+                </div>
+                {Array.isArray(lastCycle.dispatches) &&
+                lastCycle.dispatches.length > 0 ? (
+                  <div className="divide-y divide-border/50 rounded-md border border-border/60 bg-background/60">
+                    {lastCycle.dispatches.map((dispatch, idx) => (
+                      <div
+                        key={`${dispatch.targetAgentId}:${dispatch.kind}:${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant={dispatch.ok ? "secondary" : "destructive"}
+                            className="text-[10px] uppercase"
+                          >
+                            {dispatch.kind}
+                          </Badge>
+                          <span className="font-medium">
+                            @{dispatch.targetAgentId}
+                          </span>
+                          {dispatch.taskId ? (
+                            <span className="font-mono text-muted-foreground">
+                              {dispatch.taskId}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="truncate text-muted-foreground">
+                          {dispatch.ok
+                            ? "Dispatched"
+                            : dispatch.error ?? "Failed"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No agent dispatches were needed during the last cycle.
+                  </p>
+                )}
+              </div>
+            ) : null}
           </CardContent>
         ) : null}
       </Card>

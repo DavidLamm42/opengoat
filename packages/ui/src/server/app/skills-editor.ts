@@ -1,9 +1,29 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+const PROVIDER_SKILL_DIRS: Record<string, string> = {
+  openclaw: "skills",
+  "claude-code": ".claude/skills",
+  codex: ".agents/skills",
+  cursor: ".cursor/skills",
+  "copilot-cli": ".copilot/skills",
+  opencode: ".opencode/skills",
+  "gemini-cli": ".gemini/skills",
+};
+
+const ALL_WORKSPACE_SKILL_DIRS = [
+  "skills",
+  ".claude/skills",
+  ".agents/skills",
+  ".cursor/skills",
+  ".copilot/skills",
+  ".opencode/skills",
+  ".gemini/skills",
+];
 
 export interface SkillContentResult {
   skillId: string;
@@ -22,6 +42,24 @@ function assertSafeId(value: string, label: string): string {
   return trimmed;
 }
 
+function resolvePreferredWorkspaceSkillDir(homeDir: string, agentId: string): string {
+  try {
+    const configPath = path.resolve(homeDir, "agents", agentId, "config.json");
+    if (existsSync(configPath)) {
+      const parsed = JSON.parse(readFileSync(configPath, "utf8")) as {
+        runtime?: { provider?: { id?: string } };
+      };
+      const providerId = parsed.runtime?.provider?.id?.trim().toLowerCase() ?? "";
+      if (providerId && PROVIDER_SKILL_DIRS[providerId]) {
+        return PROVIDER_SKILL_DIRS[providerId]!;
+      }
+    }
+  } catch {
+    // Fallback to openclaw skills directory
+  }
+  return "skills";
+}
+
 function resolveSkillFileCandidates(
   homeDir: string,
   skillId: string,
@@ -30,11 +68,25 @@ function resolveSkillFileCandidates(
   const candidates: Array<{ scope: "agent" | "global"; agentId?: string; filePath: string }> = [];
   if (agentId) {
     const safeAgent = assertSafeId(agentId, "agentId");
-    candidates.push({
-      scope: "agent",
-      agentId: safeAgent,
-      filePath: path.resolve(homeDir, "workspaces", safeAgent, "skills", skillId, "SKILL.md"),
-    });
+    const preferredDir = resolvePreferredWorkspaceSkillDir(homeDir, safeAgent);
+    const orderedDirs = [
+      preferredDir,
+      ...ALL_WORKSPACE_SKILL_DIRS.filter((dir) => dir !== preferredDir),
+    ];
+    for (const relDir of orderedDirs) {
+      candidates.push({
+        scope: "agent",
+        agentId: safeAgent,
+        filePath: path.resolve(
+          homeDir,
+          "workspaces",
+          safeAgent,
+          ...relDir.split("/"),
+          skillId,
+          "SKILL.md",
+        ),
+      });
+    }
   }
   candidates.push({
     scope: "global",

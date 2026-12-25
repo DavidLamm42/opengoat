@@ -7,6 +7,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -124,6 +132,63 @@ export function AgentProfilePage({
     availableModels: string[];
   } | null>(null);
   const [isSavingModel, setSavingModel] = useState(false);
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
+  const [editingSkillPath, setEditingSkillPath] = useState<string>("");
+  const [editingSkillContent, setEditingSkillContent] = useState<string>("");
+  const [isLoadingSkillContent, setLoadingSkillContent] = useState(false);
+  const [isSavingSkillContent, setSavingSkillContent] = useState(false);
+
+  const openAgentSkillEditor = async (skillId: string) => {
+    setEditingSkillId(skillId);
+    setEditingSkillPath("");
+    setEditingSkillContent("");
+    setLoadingSkillContent(true);
+    try {
+      const qs = new URLSearchParams({ skillId, agentId });
+      const res = await fetch(`/api/skills/content?${qs.toString()}`);
+      const data = (await res.json()) as {
+        path?: string;
+        content?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to load SKILL.md.");
+      }
+      setEditingSkillPath(data.path ?? "");
+      setEditingSkillContent(data.content ?? "");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load SKILL.md.");
+      setEditingSkillId(null);
+    } finally {
+      setLoadingSkillContent(false);
+    }
+  };
+
+  const handleSaveAgentSkillContent = async () => {
+    if (!editingSkillId) return;
+    setSavingSkillContent(true);
+    try {
+      const res = await fetch("/api/skills/content", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          skillId: editingSkillId,
+          agentId,
+          content: editingSkillContent,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to save SKILL.md.");
+      }
+      toast.success(`Saved SKILL.md for "${editingSkillId}" (@${agentId}).`);
+      setEditingSkillId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save SKILL.md.");
+    } finally {
+      setSavingSkillContent(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -642,7 +707,7 @@ export function AgentProfilePage({
                     {profile.skills.map((skillId) => (
                       <div
                         key={skillId}
-                        className="rounded-lg border border-border/70 bg-background/60 px-3 py-2"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2"
                       >
                         <Badge
                           variant="secondary"
@@ -650,6 +715,17 @@ export function AgentProfilePage({
                         >
                           {skillId}
                         </Badge>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 gap-1 px-2 text-xs"
+                          disabled={isBusy || isSaving}
+                          onClick={() => void openAgentSkillEditor(skillId)}
+                        >
+                          <FileCode2 className="size-3.5" />
+                          Edit SKILL.md
+                        </Button>
                       </div>
                     ))}
                   </div>
@@ -754,6 +830,50 @@ export function AgentProfilePage({
 
       <AgentFilesEditorCard agentId={profile.id} disabled={isBusy || isSaving} />
 
+      <Dialog
+        open={editingSkillId !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingSkillId(null);
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{`Edit SKILL.md — ${editingSkillId ?? ""} (@${profile.id})`}</DialogTitle>
+            <DialogDescription className="truncate font-mono text-xs">
+              {editingSkillPath || `agent workspace: ${profile.id}`}
+            </DialogDescription>
+          </DialogHeader>
+          {isLoadingSkillContent ? (
+            <p className="py-6 text-sm text-muted-foreground">Loading SKILL.md...</p>
+          ) : (
+            <Textarea
+              value={editingSkillContent}
+              onChange={(e) => setEditingSkillContent(e.target.value)}
+              rows={16}
+              className="font-mono text-xs"
+              placeholder="# Skill instructions..."
+            />
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSavingSkillContent}
+              onClick={() => setEditingSkillId(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isLoadingSkillContent || isSavingSkillContent}
+              onClick={() => void handleSaveAgentSkillContent()}
+            >
+              {isSavingSkillContent ? "Saving..." : "Save SKILL.md"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/60 px-4 py-3">
         <p className="text-xs text-muted-foreground">
           {dirty ? "Unsaved changes" : "No unsaved changes"}
@@ -834,67 +954,6 @@ function AgentFilesEditorCard({
   const [isLoadingFiles, setLoadingFiles] = useState<boolean>(true);
   const [isSavingFile, setSavingFile] = useState<boolean>(false);
   const [fileError, setFileError] = useState<string | null>(null);
-
-  const [modelState, setModelState] = useState<{
-    defaultModel: string;
-    agentModel: string | null;
-    availableModels: string[];
-  } | null>(null);
-  const [isSavingModel, setSavingModel] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetch(`/api/agents/${encodeURIComponent(agentId)}/model`)
-      .then((res) => res.json())
-      .then(
-        (data: {
-          defaultModel?: string;
-          agentModel?: string | null;
-          availableModels?: string[];
-        }) => {
-          if (!cancelled) {
-            setModelState({
-              defaultModel: data.defaultModel ?? "",
-              agentModel: data.agentModel ?? null,
-              availableModels: data.availableModels ?? [],
-            });
-          }
-        },
-      )
-      .catch(() => {
-        if (!cancelled) setModelState(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [agentId]);
-
-  const handleModelChange = async (value: string) => {
-    setSavingModel(true);
-    try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/model`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: value }),
-      });
-      const data = (await res.json()) as {
-        agentModel?: string | null;
-        message?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || "Unable to update model.");
-      }
-      setModelState((curr) =>
-        curr ? { ...curr, agentModel: data.agentModel ?? null } : curr,
-      );
-      toast.success(data.message ?? "Updated model.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Unable to update model.");
-    } finally {
-      setSavingModel(false);
-    }
-  };
 
   useEffect(() => {
     let cancelled = false;

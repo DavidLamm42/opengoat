@@ -1,10 +1,11 @@
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { Save } from "lucide-react";
-import { type ReactElement, useEffect, useState } from "react";
+import { FilePlus2, Save, Search } from "lucide-react";
+import { type ReactElement, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { WikiPageController } from "./useWikiPageController";
 import { normalizeWikiPath } from "./utils";
@@ -24,6 +25,19 @@ export function WikiPage({ controller }: WikiPageProps): ReactElement {
   const [activeOrgDoc, setActiveOrgDoc] = useState<string | null>(null);
   const [orgDocDraft, setOrgDocDraft] = useState<string>("");
   const [isSavingOrgDoc, setSavingOrgDoc] = useState<boolean>(false);
+  const [isCreatingNewPage, setCreatingNewPage] = useState<boolean>(false);
+  const [newPagePath, setNewPagePath] = useState<string>("");
+  const [wikiSearch, setWikiSearch] = useState<string>("");
+
+  const filteredWikiPages = useMemo(() => {
+    const q = wikiSearch.trim().toLowerCase();
+    if (!q) return controller.pages;
+    return controller.pages.filter(
+      (page) =>
+        page.title.toLowerCase().includes(q) ||
+        page.path.toLowerCase().includes(q),
+    );
+  }, [controller.pages, wikiSearch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,17 +115,99 @@ export function WikiPage({ controller }: WikiPageProps): ReactElement {
           </div>
         </div>
 
-        <div>
-          <p className="px-1 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Wiki Pages
-          </p>
-          {controller.pages.length === 0 ? (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-1 px-1">
+            <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+              Wiki Pages
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 gap-1 px-1.5 text-xs"
+              onClick={() => {
+                setActiveOrgDoc(null);
+                setCreatingNewPage((prev) => !prev);
+              }}
+            >
+              <FilePlus2 className="size-3.5" />
+              New
+            </Button>
+          </div>
+
+          {isCreatingNewPage ? (
+            <div className="space-y-1.5 rounded-lg border border-border/70 bg-background/60 p-2">
+              <Input
+                value={newPagePath}
+                onChange={(e) => setNewPagePath(e.target.value)}
+                placeholder="notes/hide-suppliers"
+                className="h-8 font-mono text-xs"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void controller.createPage(newPagePath).then((ok) => {
+                      if (ok) {
+                        setNewPagePath("");
+                        setCreatingNewPage(false);
+                      }
+                    });
+                  }
+                }}
+              />
+              <div className="flex items-center justify-end gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    setCreatingNewPage(false);
+                    setNewPagePath("");
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={controller.isSaving || !newPagePath.trim()}
+                  onClick={() => {
+                    void controller.createPage(newPagePath).then((ok) => {
+                      if (ok) {
+                        setNewPagePath("");
+                        setCreatingNewPage(false);
+                      }
+                    });
+                  }}
+                >
+                  Create
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {controller.pages.length > 3 ? (
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+              <Input
+                value={wikiSearch}
+                onChange={(e) => setWikiSearch(e.target.value)}
+                placeholder="Filter pages..."
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+          ) : null}
+
+          {filteredWikiPages.length === 0 ? (
             <p className="px-1 text-sm text-muted-foreground">
-              No wiki pages found.
+              {controller.pages.length === 0
+                ? "No wiki pages found."
+                : "No matching wiki pages."}
             </p>
           ) : (
             <div className="space-y-1">
-              {controller.pages.map((page) => {
+              {filteredWikiPages.map((page) => {
                 const pagePath = normalizeWikiPath(page.path);
                 const isActive = !activeOrgDoc && pagePath === controller.activePath;
 

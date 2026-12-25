@@ -13,11 +13,12 @@ const execFileAsync = promisify(execFile);
 export interface ActivityFeedItem {
   id: string;
   timestamp: string;
-  kind: "gateway" | "task" | "worklog";
+  kind: "gateway" | "task" | "worklog" | "artifact" | "blocker";
   agentId: string;
   title: string;
   detail: string;
   status?: string;
+  taskId?: string;
 }
 
 export interface AgentBudgetBreakdown {
@@ -27,8 +28,10 @@ export interface AgentBudgetBreakdown {
   sessionsCount: number;
   totalChars: number;
   estimatedShareUsd: number;
+  todayEstimatedShareUsd: number;
   dailyLimitUsd: number | null;
   monthlyLimitUsd: number | null;
+  overDailyCap: boolean;
   overMonthlyCap: boolean;
 }
 
@@ -95,8 +98,9 @@ export async function getLiveActivityFeed(
         kind: "task",
         agentId: task.assignedTo || "unassigned",
         title: task.title,
-        detail: `Task ${task.taskId} · ${task.status}`,
+        detail: `Task ${task.taskId} · ${task.status}${task.statusReason ? ` (${task.statusReason})` : ""}`,
         status: task.status,
+        taskId: task.taskId,
       });
       const worklogs = Array.isArray(task.worklog) ? task.worklog.slice(-2) : [];
       for (let i = 0; i < worklogs.length; i += 1) {
@@ -110,6 +114,37 @@ export async function getLiveActivityFeed(
           title: `${task.title} — worklog`,
           detail: entry.content,
           status: task.status,
+          taskId: task.taskId,
+        });
+      }
+      const artifacts = Array.isArray(task.artifacts) ? task.artifacts.slice(-2) : [];
+      for (let i = 0; i < artifacts.length; i += 1) {
+        const entry = artifacts[i];
+        if (!entry) continue;
+        items.push({
+          id: `art-${task.taskId}-${i}`,
+          timestamp: entry.createdAt,
+          kind: "artifact",
+          agentId: entry.createdBy || task.assignedTo || "agent",
+          title: `${task.title} — deliverable`,
+          detail: entry.content,
+          status: task.status,
+          taskId: task.taskId,
+        });
+      }
+      const blockers = Array.isArray(task.blockers) ? task.blockers.slice(-1) : [];
+      for (let i = 0; i < blockers.length; i += 1) {
+        const blockerText = blockers[i];
+        if (!blockerText) continue;
+        items.push({
+          id: `blk-${task.taskId}-${i}`,
+          timestamp: task.updatedAt ?? task.createdAt,
+          kind: "blocker",
+          agentId: task.assignedTo || "agent",
+          title: `${task.title} — blocker`,
+          detail: blockerText,
+          status: task.status,
+          taskId: task.taskId,
         });
       }
     }
@@ -175,11 +210,11 @@ export async function getBudgetSummary(
   const budgets: Record<string, AgentBudgetCap> = settings.agentBudgets ?? {};
 
   const agents: AgentBudgetBreakdown[] = perAgentRaw.map((row) => {
-    const share =
-      grandTotalChars > 0
-        ? (row.totalChars / grandTotalChars) * totalCostUsd
-        : 0;
+    const ratio = grandTotalChars > 0 ? row.totalChars / grandTotalChars : 0;
+    const share = ratio * totalCostUsd;
+    const todayShare = ratio * todayCostUsd;
     const estimatedShareUsd = Math.round(share * 10000) / 10000;
+    const todayEstimatedShareUsd = Math.round(todayShare * 10000) / 10000;
     const cap = budgets[row.agent.id] ?? {};
     const dailyLimitUsd =
       typeof cap.dailyLimitUsd === "number" ? cap.dailyLimitUsd : null;
@@ -192,8 +227,11 @@ export async function getBudgetSummary(
       sessionsCount: row.sessionsCount,
       totalChars: row.totalChars,
       estimatedShareUsd,
+      todayEstimatedShareUsd,
       dailyLimitUsd,
       monthlyLimitUsd,
+      overDailyCap:
+        dailyLimitUsd !== null && todayEstimatedShareUsd > dailyLimitUsd,
       overMonthlyCap:
         monthlyLimitUsd !== null && estimatedShareUsd > monthlyLimitUsd,
     };

@@ -363,6 +363,72 @@ export class BoardService {
     return this.requireTask(db, resolvedTaskId);
   }
 
+  public async assignTask(
+    paths: OpenGoatPaths,
+    actorId: string,
+    taskId: string,
+    assignedTo: string,
+  ): Promise<TaskRecord> {
+    const db = await this.getDatabase(paths);
+    const normalizedActorId = normalizeAgentId(actorId) || DEFAULT_AGENT_ID;
+    const nextAssignee = normalizeAgentId(assignedTo);
+    if (!nextAssignee) {
+      throw new Error("Assignee agent id cannot be empty.");
+    }
+
+    const resolvedTaskId = this.resolveTaskId(db, taskId);
+    const task = this.requireTask(db, resolvedTaskId);
+    const manifests = await this.agentManifestService.listManifests(paths);
+    const manifestsById = new Map(
+      manifests.map((manifest) => [manifest.agentId, manifest]),
+    );
+
+    if (!manifestsById.has(normalizedActorId)) {
+      throw new Error(`Agent "${normalizedActorId}" does not exist.`);
+    }
+    if (!manifestsById.has(nextAssignee)) {
+      throw new Error(`Agent "${nextAssignee}" does not exist.`);
+    }
+
+    this.assertTaskUpdatePermission(task, normalizedActorId, manifests);
+
+    const allowedAssignees = collectAssignableAgents(
+      manifests,
+      normalizedActorId,
+    );
+    if (!allowedAssignees.has(nextAssignee)) {
+      throw new Error(
+        "Agents can only assign tasks to themselves or their reportees (direct or indirect).",
+      );
+    }
+
+    if (task.assignedTo === nextAssignee) {
+      return task;
+    }
+
+    const updatedAt = this.resolveNowIso();
+    this.execute(
+      db,
+      `UPDATE tasks
+       SET assigned_to_agent_id = ?, updated_at = ?
+       WHERE task_id = ?`,
+      [nextAssignee, updatedAt, resolvedTaskId],
+    );
+    this.execute(
+      db,
+      `INSERT INTO task_worklog (task_id, created_at, created_by_agent_id, content)
+       VALUES (?, ?, ?, ?)`,
+      [
+        resolvedTaskId,
+        updatedAt,
+        normalizedActorId,
+        `Reassigned task from @${task.assignedTo} to @${nextAssignee}.`,
+      ],
+    );
+    await this.persistDatabase(paths, db);
+    return this.requireTask(db, resolvedTaskId);
+  }
+
   public async listPendingTaskIdsOlderThan(
     paths: OpenGoatPaths,
     olderThanMinutes: number,

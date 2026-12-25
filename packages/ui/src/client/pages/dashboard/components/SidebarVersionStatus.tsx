@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { useMemo } from "react";
+import { useMemo, type ReactElement } from "react";
 
 export interface SidebarVersionInfo {
   packageName: string;
@@ -34,7 +34,7 @@ export function SidebarVersionStatus({
   versionInfo,
   isVersionLoading,
   isSidebarCollapsed,
-}: SidebarVersionStatusProps): JSX.Element {
+}: SidebarVersionStatusProps): ReactElement {
   const presentation = useMemo<VersionPresentation>(() => {
     if (isVersionLoading && !versionInfo) {
       return {

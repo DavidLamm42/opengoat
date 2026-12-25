@@ -40,6 +40,7 @@ export interface WikiPageController {
   cancelEditing: () => void;
   setDraft: (value: string) => void;
   save: () => Promise<void>;
+  createPage: (newPath: string, initialContent?: string) => Promise<boolean>;
   deletePage: () => Promise<void>;
 }
 
@@ -213,6 +214,83 @@ export function useWikiPageController(
     }
   }, [activePath, draft, enabled, onAuthRequired, onNavigate, page]);
 
+  const createPage = useCallback(
+    async (rawNewPath: string, initialContent?: string): Promise<boolean> => {
+      const cleaned = rawNewPath
+        .trim()
+        .replace(/\\/g, "/")
+        .replace(/^\/+|\/+$/g, "")
+        .replace(/\.md$/i, "");
+      const targetPath = normalizeWikiPath(cleaned);
+      if (!targetPath) {
+        toast.error("Enter a valid wiki page path (e.g. notes/hide-suppliers).");
+        return false;
+      }
+
+      const defaultTitle = deriveWikiTitle(targetPath);
+      const bodyContent =
+        typeof initialContent === "string" && initialContent.trim().length > 0
+          ? initialContent
+          : `# ${defaultTitle}\n\n`;
+
+      setSaving(true);
+      setError(null);
+      try {
+        const response = await fetch("/api/wiki/page", {
+          method: "PUT",
+          headers: {
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            path: targetPath,
+            content: bodyContent,
+          }),
+        });
+        const payload = (await response.json().catch(() => {
+          return null;
+        })) as (WikiPageUpdateResponse & WikiApiErrorPayload) | null;
+
+        if (!response.ok) {
+          if (response.status === 401 && payload?.code === "AUTH_REQUIRED") {
+            onAuthRequired();
+            throw new Error("Authentication required. Sign in to continue.");
+          }
+          throw new Error(
+            typeof payload?.error === "string"
+              ? payload.error
+              : `Request failed with ${response.status}`,
+          );
+        }
+
+        const parsed = payload as WikiPageUpdateResponse;
+        setWikiRootPath(parsed.wikiRoot);
+        setPages(parsed.pages);
+        setPage(parsed.page);
+        setDraft(parsed.page.content);
+        setEditing(true);
+
+        const canonicalPath = normalizeWikiPath(parsed.page.path);
+        if (canonicalPath !== activePath) {
+          onNavigate(canonicalPath);
+        }
+
+        toast.success(parsed.message ?? `Created wiki page "${targetPath}".`);
+        return true;
+      } catch (requestError) {
+        const message =
+          requestError instanceof Error
+            ? requestError.message
+            : "Unable to create wiki page.";
+        setError(message);
+        toast.error(message);
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [activePath, onAuthRequired, onNavigate],
+  );
+
   const deletePage = useCallback(async (): Promise<void> => {
     if (!enabled || !page) {
       return;
@@ -291,6 +369,7 @@ export function useWikiPageController(
     cancelEditing,
     setDraft,
     save,
+    createPage,
     deletePage,
   };
 }

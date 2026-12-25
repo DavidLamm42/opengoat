@@ -1,4 +1,4 @@
-import { readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export interface WikiPageSummary {
@@ -111,6 +111,47 @@ export async function readWikiPageByPath(
   };
 }
 
+export function hasUnsafeWikiPathSegments(input: string | undefined): boolean {
+  const trimmed = input?.trim() ?? "";
+  if (!trimmed || trimmed === "/") {
+    return false;
+  }
+  const normalized = trimmed.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!normalized) {
+    return false;
+  }
+  const segments = normalized.split("/").map((segment) => segment.trim());
+  return segments.some(
+    (segment) =>
+      !segment ||
+      segment === "." ||
+      segment === ".." ||
+      segment.includes("\0") ||
+      /[<>:"|?*]/.test(segment),
+  );
+}
+
+export function stripWikiMarkdownSuffix(wikiPath: string): string {
+  const normalized = normalizeWikiPath(wikiPath);
+  if (!normalized) {
+    return "";
+  }
+  const withoutMd = normalized.toLowerCase().endsWith(".md")
+    ? normalized.slice(0, -3)
+    : normalized;
+  const segments = withoutMd
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) {
+    return "";
+  }
+  if (segments[segments.length - 1]?.toLowerCase() === "index") {
+    segments.pop();
+  }
+  return segments.join("/");
+}
+
 export async function updateWikiPageByPath(
   homeDir: string,
   requestedPath: string | undefined,
@@ -120,14 +161,38 @@ export async function updateWikiPageByPath(
   pages: WikiPageSummary[];
   requestedPath: string;
   page: WikiPageContent | null;
+  created?: boolean;
 }> {
-  const resolved = await readWikiPageByPath(homeDir, requestedPath);
-  if (!resolved.page) {
-    return resolved;
+  if (hasUnsafeWikiPathSegments(requestedPath)) {
+    throw new Error("Invalid wiki page path.");
+  }
+  const canonicalPath = stripWikiMarkdownSuffix(requestedPath ?? "");
+  const resolved = await readWikiPageByPath(homeDir, canonicalPath);
+  if (resolved.page) {
+    await writeFile(resolved.page.sourcePath, content, "utf8");
+    const updated = await readWikiPageByPath(homeDir, resolved.page.path);
+    return {
+      ...updated,
+      created: false,
+    };
   }
 
-  await writeFile(resolved.page.sourcePath, content, "utf8");
-  return readWikiPageByPath(homeDir, resolved.page.path);
+  const wikiRoot = resolveWikiRoot(homeDir);
+  const targetFile = canonicalPath
+    ? path.resolve(wikiRoot, ...canonicalPath.split("/").slice(0, -1), `${canonicalPath.split("/").at(-1)}.md`)
+    : path.resolve(wikiRoot, "index.md");
+  const relativeCheck = path.relative(wikiRoot, targetFile);
+  if (relativeCheck.startsWith("..") || path.isAbsolute(relativeCheck)) {
+    throw new Error("Invalid wiki page path.");
+  }
+
+  await mkdir(path.dirname(targetFile), { recursive: true });
+  await writeFile(targetFile, content, "utf8");
+  const created = await readWikiPageByPath(homeDir, canonicalPath);
+  return {
+    ...created,
+    created: true,
+  };
 }
 
 export async function deleteWikiPageByPath(

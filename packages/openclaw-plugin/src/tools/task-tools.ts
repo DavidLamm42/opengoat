@@ -153,6 +153,30 @@ export function createTaskToolDefinitions(): OpenGoatToolDefinition[] {
       },
     },
     {
+      name: "opengoat_task_assign",
+      label: "OpenGoat Task Assign",
+      description: "Reassign a task to an agent (self or direct/indirect reportee).",
+      parameters: objectSchema(
+        {
+          actorId: STRING_PARAM_SCHEMA,
+          taskId: STRING_PARAM_SCHEMA,
+          assignedTo: STRING_PARAM_SCHEMA,
+        },
+        ["taskId", "assignedTo"],
+      ),
+      async execute(args, runtime) {
+        const service = await runtime.getService();
+        const actorId = resolveAgentId(
+          readOptionalString(args.params, "actorId"),
+          args.toolContext.agentId,
+        );
+        const taskId = readRequiredString(args.params, "taskId");
+        const assignedTo = readRequiredString(args.params, "assignedTo");
+        const task = await service.assignTask(actorId, taskId, assignedTo);
+        return successResult({ task });
+      },
+    },
+    {
       name: "opengoat_task_add_blocker",
       label: "OpenGoat Task Add Blocker",
       description: "Add a blocker entry to a task.",

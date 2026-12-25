@@ -266,6 +266,7 @@ export interface OpenClawUiService {
   ) => Promise<{ deletedTaskIds: string[]; deletedCount: number }>;
   getTask?: (taskId: string) => Promise<TaskRecord>;
   updateTaskStatus?: (actorId: string, taskId: string, status: string, reason?: string) => Promise<TaskRecord>;
+  assignTask?: (actorId: string, taskId: string, assignedTo: string) => Promise<TaskRecord>;
   addTaskBlocker?: (actorId: string, taskId: string, blocker: string) => Promise<TaskRecord>;
   addTaskArtifact?: (actorId: string, taskId: string, content: string) => Promise<TaskRecord>;
   addTaskWorklog?: (actorId: string, taskId: string, content: string) => Promise<TaskRecord>;
@@ -551,6 +552,7 @@ export interface RegisterApiRoutesDeps {
   getVersionInfo: () => Promise<UiVersionInfo>;
   logs: UiLogBuffer;
   auth: UiAuthController;
+  taskCronScheduler?: TaskCronScheduler;
 }
 
 export interface UiAuthController {
@@ -610,6 +612,8 @@ export interface TaskCronScheduler {
   ) => void;
   setMaxInProgressMinutes: (maxInProgressMinutes: number) => void;
   setMaxParallelFlows: (maxParallelFlows: number) => void;
+  getLastCycleResult?: () => TaskCronRunResult | null;
+  recordCycleResult?: (result: TaskCronRunResult) => void;
   stop: () => void;
 }
 

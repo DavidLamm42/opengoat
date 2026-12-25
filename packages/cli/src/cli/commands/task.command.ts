@@ -151,6 +151,20 @@ export const taskCommand: CliCommand = {
         return 0;
       }
 
+      if (command === "assign") {
+        const parsed = parseAssignArgs(args.slice(1));
+        if (!parsed.ok) {
+          context.stderr.write(`${parsed.error}\n`);
+          printHelp(context.stderr);
+          return 1;
+        }
+        const actorId = parsed.actorId ?? (await resolveCliDefaultAgentId(context));
+        const task = await context.service.assignTask(actorId, parsed.taskId, parsed.assignedTo);
+        context.stdout.write(`Task updated: ${task.taskId}\n`);
+        context.stdout.write(`Assigned to: ${task.assignedTo}\n`);
+        return 0;
+      }
+
       if (command === "blocker") {
         const parsed = parseEntryArgs(args.slice(1), "blocker");
         if (!parsed.ok) {
@@ -515,6 +529,32 @@ function parseListArgs(args: string[]): ParseListResult {
   };
 }
 
+function parseAssignArgs(args: string[]): { ok: false; error: string } | { ok: true; actorId?: string; taskId: string; assignedTo: string } {
+  const taskId = args[0]?.trim();
+  const assignedTo = args[1]?.trim();
+  if (!taskId || !assignedTo) {
+    return {
+      ok: false,
+      error: "Usage: opengoat task assign <task-id> <agent-id> [--as <agent-id>]"
+    };
+  }
+  let actorId: string | undefined;
+  for (let index = 2; index < args.length; index += 1) {
+    const token = args[index];
+    if (token === "--as") {
+      const value = args[index + 1]?.trim();
+      if (!value) {
+        return { ok: false, error: "Missing value for --as." };
+      }
+      actorId = value;
+      index += 1;
+      continue;
+    }
+    return { ok: false, error: `Unknown option: ${token}` };
+  }
+  return { ok: true, actorId, taskId, assignedTo };
+}
+
 function printHelp(output: NodeJS.WritableStream): void {
   output.write("Usage:\n");
   output.write(
@@ -523,6 +563,7 @@ function printHelp(output: NodeJS.WritableStream): void {
   output.write("  opengoat task list [--as <agent-id>] [--json]\n");
   output.write("  opengoat task show <task-id> [--json]\n");
   output.write("  opengoat task status <task-id> <todo|doing|pending|blocked|done> [--reason <text>] [--as <agent-id>]\n");
+  output.write("  opengoat task assign <task-id> <agent-id> [--as <agent-id>]\n");
   output.write("  opengoat task blocker add <task-id> <content> [--as <agent-id>]\n");
   output.write("  opengoat task artifact add <task-id> <content> [--as <agent-id>]\n");
   output.write("  opengoat task worklog add <task-id> <content> [--as <agent-id>]\n");

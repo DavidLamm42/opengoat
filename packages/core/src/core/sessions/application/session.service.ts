@@ -138,6 +138,9 @@ export class SessionService {
       transcriptFile: transcriptPath,
       workspacePath
     };
+    if (isNewSession && existingEntry) {
+      archiveReplacedSession(store.sessions, sessionKey, existingEntry);
+    }
     store.sessions[sessionKey] = nextEntry;
 
     await this.persistStore(paths, normalizedAgentId, store);
@@ -436,6 +439,7 @@ export class SessionService {
     const sessionId = newSessionId();
     const transcriptPath = this.pathPort.join(resolveSessionsDir(paths, normalizedAgentId), `${sessionId}.jsonl`);
 
+    archiveReplacedSession(store.sessions, sessionKey, existingEntry);
     store.sessions[sessionKey] = {
       sessionId,
       updatedAt: this.nowMs(),
@@ -1172,4 +1176,29 @@ function normalizeSessionEntries(entries: Record<string, SessionEntry>): Record<
     };
   }
   return normalized;
+}
+
+function archiveReplacedSession(
+  sessions: Record<string, SessionEntry>,
+  sessionKey: string,
+  existingEntry: SessionEntry | undefined
+): void {
+  const oldSessionId = existingEntry?.sessionId?.trim();
+  if (!existingEntry || !oldSessionId) {
+    return;
+  }
+  const alreadyIndexed = Object.entries(sessions).some(
+    ([key, entry]) => key !== sessionKey && entry.sessionId === oldSessionId
+  );
+  if (alreadyIndexed) {
+    return;
+  }
+  const suffix = oldSessionId.slice(0, 8);
+  let archiveKey = `${sessionKey}-archive-${suffix}`;
+  let attempt = 1;
+  while (archiveKey in sessions) {
+    attempt += 1;
+    archiveKey = `${sessionKey}-archive-${suffix}-${attempt}`;
+  }
+  sessions[archiveKey] = { ...existingEntry };
 }

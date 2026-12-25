@@ -15,9 +15,13 @@ import {
   Copy,
   ExternalLink,
   ImageIcon,
+  MessageSquarePlus,
+  Save,
+  Search,
   Settings,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { toast } from "sonner";
@@ -45,9 +49,13 @@ export function MediaPage(): ReactElement {
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [uploadTag, setUploadTag] = useState<string>("product");
   const [uploadCaption, setUploadCaption] = useState<string>("");
   const [previewItem, setPreviewItem] = useState<MediaItem | null>(null);
+  const [editCaption, setEditCaption] = useState<string>("");
+  const [editTag, setEditTag] = useState<string>("general");
+  const [isSavingMeta, setIsSavingMeta] = useState<boolean>(false);
   const [gpStatus, setGpStatus] = useState<GooglePhotosStatus>({
     configured: false,
     connected: false,
@@ -196,10 +204,71 @@ export function MediaPage(): ReactElement {
     }
   };
 
+  const tagCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: items.length };
+    for (const item of items) {
+      counts[item.tag] = (counts[item.tag] ?? 0) + 1;
+    }
+    return counts;
+  }, [items]);
+
   const filteredItems = useMemo(() => {
-    if (selectedTag === "all") return items;
-    return items.filter((item) => item.tag === selectedTag);
-  }, [items, selectedTag]);
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (selectedTag !== "all" && item.tag !== selectedTag) {
+        return false;
+      }
+      if (q) {
+        const hay = `${item.caption} ${item.filename} ${item.tag}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, searchQuery, selectedTag]);
+
+  const openPreview = (item: MediaItem) => {
+    setPreviewItem(item);
+    setEditCaption(item.caption || "");
+    setEditTag(item.tag || "general");
+  };
+
+  const handleSaveMetadata = async () => {
+    if (!previewItem) return;
+    setIsSavingMeta(true);
+    try {
+      const res = await fetch(`/api/media/${encodeURIComponent(previewItem.filename)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          caption: editCaption.trim(),
+          tag: editTag,
+        }),
+      });
+      const data = (await res.json()) as { item?: MediaItem; error?: string };
+      if (!res.ok || !data.item) {
+        throw new Error(data.error ?? "Failed to update photo metadata.");
+      }
+      setItems((prev) =>
+        prev.map((item) => (item.filename === data.item!.filename ? data.item! : item)),
+      );
+      setPreviewItem(data.item);
+      toast.success("Updated photo details.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save details.");
+    } finally {
+      setIsSavingMeta(false);
+    }
+  };
+
+  const copyAgentPrompt = async (item: MediaItem) => {
+    const prompt = `Use studio photo "${item.caption || item.filename}" (${item.tag}): ![${item.caption || item.filename}](${item.url})`;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      toast.success("Copied agent-ready photo prompt to clipboard.");
+    } catch {
+      toast.error("Clipboard unavailable.");
+    }
+  };
 
   const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
@@ -345,22 +414,49 @@ export function MediaPage(): ReactElement {
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {MEDIA_TAGS.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => setSelectedTag(tag)}
-              className={cn(
-                "rounded-full border px-3 py-1 text-xs font-medium capitalize transition-colors",
-                selectedTag === tag
-                  ? "border-primary bg-primary/15 text-foreground"
-                  : "border-border/70 text-muted-foreground hover:bg-accent/50",
-              )}
-            >
-              {tag}
-            </button>
-          ))}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {MEDIA_TAGS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setSelectedTag(tag)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium capitalize transition-colors",
+                  selectedTag === tag
+                    ? "border-primary bg-primary/15 text-foreground"
+                    : "border-border/70 text-muted-foreground hover:bg-accent/50",
+                )}
+              >
+                <span>{tag}</span>
+                <span className="rounded-full bg-background/70 px-1.5 font-mono text-[10px]">
+                  {tagCounts[tag] ?? 0}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {items.length > 0 ? (
+            <div className="relative w-full sm:w-56">
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search caption or filename..."
+                className="h-8 pr-7 pl-8 text-xs"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  aria-label="Clear media search"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute top-2 right-2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -380,7 +476,7 @@ export function MediaPage(): ReactElement {
             <button
               key={item.filename}
               type="button"
-              onClick={() => setPreviewItem(item)}
+              onClick={() => openPreview(item)}
               className="group overflow-hidden rounded-xl border border-border/80 bg-card/40 text-left transition-colors hover:border-primary/60"
             >
               <div className="aspect-square w-full overflow-hidden bg-muted/40">
@@ -515,10 +611,45 @@ export function MediaPage(): ReactElement {
                 <img
                   src={previewItem.url}
                   alt={previewItem.caption || previewItem.filename}
-                  className="max-h-[60vh] w-full object-contain"
+                  className="max-h-[48vh] w-full object-contain"
                 />
               </div>
-              <DialogFooter className="flex-row justify-between gap-2 sm:justify-between">
+              <div className="grid gap-2 sm:grid-cols-[1fr_140px_auto]">
+                <Input
+                  value={editCaption}
+                  onChange={(e) => setEditCaption(e.target.value)}
+                  placeholder="Photo caption..."
+                  className="h-9 text-xs"
+                />
+                <select
+                  aria-label="Photo category tag"
+                  value={editTag}
+                  onChange={(e) => setEditTag(e.target.value)}
+                  className="h-9 rounded-md border border-border bg-background px-2.5 text-xs capitalize"
+                >
+                  {MEDIA_TAGS.filter((t) => t !== "all").map((tag) => (
+                    <option key={tag} value={tag}>
+                      {tag}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-9"
+                  disabled={
+                    isSavingMeta ||
+                    (editCaption.trim() === (previewItem.caption || "") &&
+                      editTag === previewItem.tag)
+                  }
+                  onClick={() => void handleSaveMetadata()}
+                >
+                  <Save className="mr-1.5 size-3.5" />
+                  {isSavingMeta ? "Saving..." : "Save Details"}
+                </Button>
+              </div>
+              <DialogFooter className="flex-wrap justify-between gap-2 sm:justify-between">
                 <Button
                   type="button"
                   variant="destructive"
@@ -528,14 +659,25 @@ export function MediaPage(): ReactElement {
                   <Trash2 className="mr-1.5 size-4" />
                   Delete
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void copyMarkdown(previewItem)}
-                >
-                  <Copy className="mr-1.5 size-4" />
-                  Copy Markdown
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copyAgentPrompt(previewItem)}
+                  >
+                    <MessageSquarePlus className="mr-1.5 size-4" />
+                    Copy Agent Prompt
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void copyMarkdown(previewItem)}
+                  >
+                    <Copy className="mr-1.5 size-4" />
+                    Copy Markdown
+                  </Button>
+                </div>
               </DialogFooter>
             </>
           ) : null}

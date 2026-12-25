@@ -163,6 +163,42 @@ export async function readMediaFile(
   return { buffer, mimeType };
 }
 
+export async function updateMediaItem(
+  homeDir: string,
+  filename: string,
+  updates: {
+    caption?: string;
+    tag?: string;
+  },
+): Promise<MediaItem | null> {
+  if (!SAFE_FILENAME_PATTERN.test(filename) || filename === "." || filename === "..") {
+    return null;
+  }
+  const dir = getMediaDir(homeDir);
+  if (!existsSync(path.join(dir, filename))) {
+    return null;
+  }
+  const existing = await readIndex(homeDir);
+  const idx = existing.findIndex((item) => item.filename === filename);
+  if (idx < 0) {
+    return null;
+  }
+  const current = existing[idx]!;
+  const updated: MediaItem = {
+    ...current,
+    ...(typeof updates.caption === "string"
+      ? { caption: updates.caption.trim() }
+      : {}),
+    ...(typeof updates.tag === "string" && updates.tag.trim()
+      ? { tag: updates.tag.trim() }
+      : {}),
+  };
+  const next = [...existing];
+  next[idx] = updated;
+  await writeIndex(homeDir, next);
+  return updated;
+}
+
 export async function deleteMediaItem(
   homeDir: string,
   filename: string,

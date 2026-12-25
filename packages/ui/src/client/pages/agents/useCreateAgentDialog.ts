@@ -52,6 +52,7 @@ interface UseCreateAgentDialogResult {
   managerOptions: CreateAgentManagerOption[];
   openDialog: () => void;
   openDialogForCeo: () => void;
+  openDialogForManager: (managerId: string) => void;
   setOpen: (open: boolean) => void;
   setName: (value: string) => void;
   setRole: (value: string) => void;

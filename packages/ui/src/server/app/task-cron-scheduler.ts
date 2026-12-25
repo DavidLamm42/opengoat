@@ -30,6 +30,7 @@ export function createTaskCronScheduler(
   logs: UiLogBuffer,
 ): TaskCronScheduler {
   if (typeof service.runTaskCronCycle !== "function") {
+    let manualLastCycle: import("./types.js").TaskCronRunResult | null = null;
     return {
       setTaskCronEnabled: () => {
         // no-op when runtime task cron is unavailable.
@@ -42,6 +43,10 @@ export function createTaskCronScheduler(
       },
       setMaxParallelFlows: () => {
         // no-op when runtime task cron is unavailable.
+      },
+      getLastCycleResult: () => manualLastCycle,
+      recordCycleResult: (result) => {
+        manualLastCycle = result;
       },
       stop: () => {
         // no-op when runtime task cron is unavailable.
@@ -66,6 +71,7 @@ export function createTaskCronScheduler(
   let intervalHandle: NodeJS.Timeout | undefined;
   let bootstrapCheckHandle: NodeJS.Timeout | undefined;
   let running = false;
+  let lastCycleResult: import("./types.js").TaskCronRunResult | null = null;
 
   const syncFromPersistedSettings = async (): Promise<void> => {
     const persisted = await readUiServerSettings(service.getHomeDir()).catch(() => {
@@ -145,6 +151,7 @@ export function createTaskCronScheduler(
         }),
       );
       if (cycle) {
+        lastCycleResult = cycle;
         const doingTasks = cycle.doingTasks ?? 0;
         app.log.info(
           {
@@ -336,6 +343,10 @@ export function createTaskCronScheduler(
         source: "opengoat",
         message: `[task-cron] max parallel flows updated to ${maxParallelFlows}.`,
       });
+    },
+    getLastCycleResult: () => lastCycleResult,
+    recordCycleResult: (result) => {
+      lastCycleResult = result;
     },
     stop: () => {
       if (intervalHandle) {

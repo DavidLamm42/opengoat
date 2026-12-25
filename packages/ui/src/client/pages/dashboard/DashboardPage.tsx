@@ -103,19 +103,23 @@ import {
 } from "@xyflow/react";
 import type { ChatStatus, FileUIPart } from "ai";
 import {
+  Activity,
   Archive,
   BookOpen,
   BookmarkPlus,
   Boxes,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Copy,
   Home,
   Image as ImageIcon,
   MessageSquare,
   MoreHorizontal,
   PackagePlus,
   Plus,
+  RefreshCw,
   Settings,
   Sparkles,
   TerminalSquare,
@@ -958,6 +962,9 @@ export function DashboardPage(): ReactElement {
     Record<string, TaskCreateDraft>
   >({});
   const [taskStatusDraftById, setTaskStatusDraftById] = useState<
+    Record<string, string>
+  >({});
+  const [taskAssigneeDraftById, setTaskAssigneeDraftById] = useState<
     Record<string, string>
   >({});
   const [selectedTaskIdsByWorkspaceId, setSelectedTaskIdsByWorkspaceId] =
@@ -5206,45 +5213,178 @@ export function DashboardPage(): ReactElement {
                           )}`}
                         </span>
                       </div>
-                    </div>
-
-                    <div className="w-full max-w-[220px] space-y-1 sm:w-auto">
-                      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                        Update Status
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <select
-                          className="h-9 min-w-[118px] flex-1 rounded-md border border-border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                          value={
-                            taskStatusDraftById[selectedTask.taskId] ??
-                            selectedTask.status
-                          }
-                          onChange={(event) =>
-                            setTaskStatusDraftById((current) => ({
-                              ...current,
-                              [selectedTask.taskId]: event.target.value,
-                            }))
-                          }
-                        >
-                          {TASK_STATUS_OPTIONS.map((status) => (
-                            <option key={status.value} value={status.value}>
-                              {status.label}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                         <Button
-                          variant="secondary"
+                          type="button"
                           size="sm"
-                          className="h-9 shrink-0 px-3"
-                          disabled={isMutating || isLoading}
-                          onClick={() => {
-                            void handleUpdateTaskStatus(selectedTask.taskId, {
-                              fromDetails: true,
-                            });
+                          variant="outline"
+                          className="h-7 gap-1 px-2.5 text-xs"
+                          onClick={async () => {
+                            const md = formatTaskDeliverableMarkdown(selectedTask);
+                            try {
+                              await navigator.clipboard.writeText(md);
+                              toast.success("Copied task deliverable Markdown.");
+                            } catch {
+                              toast.error("Clipboard unavailable.");
+                            }
                           }}
                         >
-                          Save
+                          <Copy className="size-3.5" />
+                          Copy Markdown
                         </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 px-2.5 text-xs"
+                          disabled={isMutating || isLoading}
+                          onClick={async () => {
+                            const defaultWikiPath = `deliverables/${selectedTask.taskId}`;
+                            const targetPath = window.prompt(
+                              "Save task deliverable to Wiki path:",
+                              defaultWikiPath,
+                            );
+                            if (!targetPath?.trim()) return;
+                            const cleanPath = normalizeWikiPath(
+                              targetPath.trim().replace(/\.md$/i, ""),
+                            );
+                            try {
+                              await fetchJson("/api/wiki/page", {
+                                method: "PUT",
+                                body: JSON.stringify({
+                                  path: cleanPath,
+                                  content: formatTaskDeliverableMarkdown(selectedTask),
+                                }),
+                              });
+                              toast.success(`Saved deliverable to wiki/${cleanPath}`);
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Failed to save deliverable to wiki.",
+                              );
+                            }
+                          }}
+                        >
+                          <BookmarkPlus className="size-3.5" />
+                          Save to Wiki
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="w-full max-w-[220px] space-y-1 sm:w-auto">
+                        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                          Reassign Specialist
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <select
+                            aria-label="Reassign task specialist"
+                            className="h-9 min-w-[126px] flex-1 rounded-md border border-border bg-background px-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            value={
+                              taskAssigneeDraftById[selectedTask.taskId] ??
+                              selectedTask.assignedTo
+                            }
+                            onChange={(event) =>
+                              setTaskAssigneeDraftById((current) => ({
+                                ...current,
+                                [selectedTask.taskId]: event.target.value,
+                              }))
+                            }
+                          >
+                            {getAssignableAgents(taskActorId).map((agent) => (
+                              <option key={agent.id} value={agent.id}>
+                                @{agent.id}
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="h-9 shrink-0 px-3"
+                            disabled={
+                              isMutating ||
+                              isLoading ||
+                              (taskAssigneeDraftById[selectedTask.taskId] ??
+                                selectedTask.assignedTo) ===
+                                selectedTask.assignedTo
+                            }
+                            onClick={async () => {
+                              const nextAssignee =
+                                taskAssigneeDraftById[selectedTask.taskId] ??
+                                selectedTask.assignedTo;
+                              setMutating(true);
+                              setTaskDetailsError(null);
+                              try {
+                                await fetchJson(
+                                  `/api/tasks/${encodeURIComponent(selectedTask.taskId)}/assign`,
+                                  {
+                                    method: "POST",
+                                    body: JSON.stringify({
+                                      actorId: taskActorId,
+                                      assignedTo: nextAssignee,
+                                    }),
+                                  },
+                                );
+                                toast.success(
+                                  `Assigned task to @${nextAssignee}.`,
+                                );
+                                await refreshTasks();
+                              } catch (err) {
+                                const msg =
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Unable to reassign task.";
+                                setTaskDetailsError(msg);
+                                toast.error(msg);
+                              } finally {
+                                setMutating(false);
+                              }
+                            }}
+                          >
+                            Assign
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="w-full max-w-[220px] space-y-1 sm:w-auto">
+                        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                          Update Status
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <select
+                            className="h-9 min-w-[118px] flex-1 rounded-md border border-border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            value={
+                              taskStatusDraftById[selectedTask.taskId] ??
+                              selectedTask.status
+                            }
+                            onChange={(event) =>
+                              setTaskStatusDraftById((current) => ({
+                                ...current,
+                                [selectedTask.taskId]: event.target.value,
+                              }))
+                            }
+                          >
+                            {TASK_STATUS_OPTIONS.map((status) => (
+                              <option key={status.value} value={status.value}>
+                                {status.label}
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="h-9 shrink-0 px-3"
+                            disabled={isMutating || isLoading}
+                            onClick={() => {
+                              void handleUpdateTaskStatus(selectedTask.taskId, {
+                                fromDetails: true,
+                              });
+                            }}
+                          >
+                            Save
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -5480,6 +5620,43 @@ export function DashboardPage(): ReactElement {
 
                     <OpenClawUsageCostStrip />
 
+                    {(() => {
+                      const pendingApprovalTasks = (
+                        state.taskWorkspaces.taskWorkspaces[0]?.tasks ?? []
+                      ).filter((t) => t.status.toLowerCase() === "pending");
+                      if (pendingApprovalTasks.length === 0) return null;
+                      return (
+                        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <CheckCircle2 className="size-4 shrink-0 text-amber-300" />
+                            <div>
+                              <p className="text-sm font-semibold text-amber-100">
+                                {`${pendingApprovalTasks.length} deliverable${pendingApprovalTasks.length === 1 ? "" : "s"} awaiting Founder Sign-Off`}
+                              </p>
+                              <p className="text-xs text-amber-200/80">
+                                {pendingApprovalTasks
+                                  .slice(0, 2)
+                                  .map((t) => `${t.title} (@${t.assignedTo})`)
+                                  .join(" · ")}
+                              </p>
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              navigateToRoute({
+                                kind: "taskWorkspace",
+                                taskWorkspaceId: "tasks",
+                              })
+                            }
+                          >
+                            Review Sign-Off Queue
+                          </Button>
+                        </section>
+                      );
+                    })()}
+
                     {agents.length >= 2 ? (
                       <OrganizationChartPanel
                         agents={agents}
@@ -5493,10 +5670,7 @@ export function DashboardPage(): ReactElement {
                           });
                         }}
                         onOpenChat={(agentId) => {
-                          navigateToRoute({
-                            kind: "chat",
-                            agentId,
-                          });
+                          void handleSelectSidebarAgent(agentId);
                         }}
                         onAddReportee={(managerId) => {
                           createAgentDialog.openDialogForManager(managerId);
@@ -5504,7 +5678,8 @@ export function DashboardPage(): ReactElement {
                         onReassignManager={(agentId, reportsTo) => {
                           void (async () => {
                             try {
-                              await handleSaveAgentProfile(agentId, { reportsTo });
+                              await saveAgentProfile(agentId, { reportsTo });
+                              await refreshOverview();
                               toast.success(`Moved "${agentId}" under "${reportsTo}".`);
                             } catch (err) {
                               toast.error(
@@ -5529,6 +5704,24 @@ export function DashboardPage(): ReactElement {
                         isCreateAgentDisabled={isLoading || isMutating}
                       />
                     ) : null}
+
+                    <LiveStudioActivityFeed
+                      onOpenTask={(taskId) => {
+                        navigateToRoute({
+                          kind: "taskWorkspace",
+                          taskWorkspaceId: "tasks",
+                          taskId,
+                        });
+                      }}
+                      onSelectAgent={(agentId) => {
+                        if (agents.some((a) => a.id === agentId)) {
+                          navigateToRoute({
+                            kind: "agent",
+                            agentId,
+                          });
+                        }
+                      }}
+                    />
                   </>
                 ) : null}
 
@@ -5607,7 +5800,7 @@ export function DashboardPage(): ReactElement {
                         }),
                       });
                       toast.success(`Approved task ${taskId}.`);
-                      await refreshOverview();
+                      await refreshTasks();
                     }}
                     onRequestTaskChanges={async (taskId, reason) => {
                       await fetchJson(`/api/tasks/${encodeURIComponent(taskId)}/worklog`, {
@@ -5626,7 +5819,7 @@ export function DashboardPage(): ReactElement {
                         }),
                       });
                       toast.success(`Sent task ${taskId} back for changes.`);
-                      await refreshOverview();
+                      await refreshTasks();
                     }}
                   />
                 ) : null}
@@ -5856,12 +6049,15 @@ export function DashboardPage(): ReactElement {
                                 onClick={async () => {
                                   if (!activeChatContext) return;
                                   const dateSlug = new Date().toISOString().slice(0, 10);
-                                  const defaultPath = `notes/${dateSlug}-${activeChatContext.agentId}.md`;
+                                  const defaultPath = `notes/${dateSlug}-${activeChatContext.agentId}`;
                                   const targetPath = window.prompt(
                                     "Save session to Wiki path:",
                                     defaultPath,
                                   );
                                   if (!targetPath?.trim()) return;
+                                  const cleanPath = normalizeWikiPath(
+                                    targetPath.trim().replace(/\.md$/i, ""),
+                                  );
                                   const markdown = [
                                     `# Session Notes (${activeChatContext.agentId})`,
                                     "",
@@ -5874,11 +6070,11 @@ export function DashboardPage(): ReactElement {
                                     await fetchJson("/api/wiki/page", {
                                       method: "PUT",
                                       body: JSON.stringify({
-                                        path: normalizeWikiPath(targetPath),
+                                        path: cleanPath,
                                         content: markdown,
                                       }),
                                     });
-                                    toast.success(`Saved to wiki: ${targetPath}`);
+                                    toast.success(`Saved to wiki/${cleanPath}`);
                                   } catch (err) {
                                     toast.error(
                                       err instanceof Error
@@ -6946,7 +7142,15 @@ function isAbortError(error: unknown): boolean {
 }
 
 async function fetchJson<T>(input: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, init);
+  const nextInit: RequestInit = { ...init };
+  if (typeof nextInit.body === "string") {
+    const headers = new Headers(nextInit.headers);
+    if (!headers.has("content-type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    nextInit.headers = headers;
+  }
+  const response = await fetch(input, nextInit);
   const payload = await response.json().catch(() => {
     return null;
   });
@@ -7599,6 +7803,208 @@ function decodeEscapedMarkdown(value: string): string {
     .replace(/\\n/g, "\n")
     .replace(/\\r/g, "\n")
     .replace(/\\t/g, "\t");
+}
+
+function formatTaskDeliverableMarkdown(task: TaskRecord): string {
+  const lines: string[] = [
+    `# ${task.title}`,
+    "",
+    `- **Task ID:** \`${task.taskId}\``,
+    `- **Status:** ${task.status}${task.statusReason ? ` (${task.statusReason})` : ""}`,
+    `- **Assignee:** @${task.assignedTo}`,
+    `- **Owner:** @${task.owner}`,
+    `- **Updated:** ${task.updatedAt || task.createdAt}`,
+    "",
+    "## Description",
+    "",
+    decodeEscapedMarkdown(task.description),
+  ];
+
+  if (task.artifacts.length > 0) {
+    lines.push("", "## Deliverables & Artifacts", "");
+    for (const art of task.artifacts) {
+      lines.push(
+        `### @${art.createdBy} · ${art.createdAt}`,
+        "",
+        decodeEscapedMarkdown(art.content),
+        "",
+      );
+    }
+  }
+
+  if (task.blockers.length > 0) {
+    lines.push("", "## Blockers", "");
+    for (const blk of task.blockers) {
+      lines.push(`- ${decodeEscapedMarkdown(blk)}`);
+    }
+  }
+
+  if (task.worklog.length > 0) {
+    lines.push("", "## Worklog", "");
+    for (const wl of task.worklog) {
+      lines.push(`- **@${wl.createdBy}** (${wl.createdAt}): ${decodeEscapedMarkdown(wl.content)}`);
+    }
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+function LiveStudioActivityFeed({
+  onOpenTask,
+  onSelectAgent,
+}: {
+  onOpenTask: (taskId: string) => void;
+  onSelectAgent: (agentId: string) => void;
+}): ReactElement {
+  interface FeedItem {
+    id: string;
+    timestamp: string;
+    kind: "gateway" | "task" | "worklog" | "artifact" | "blocker" | string;
+    agentId: string;
+    title: string;
+    detail: string;
+    status?: string;
+    taskId?: string;
+  }
+
+  const [items, setItems] = useState<FeedItem[]>([]);
+  const [kindFilter, setKindFilter] = useState<string>("all");
+  const [isRefreshing, setRefreshing] = useState<boolean>(false);
+
+  const loadFeed = useCallback(async (quiet = false) => {
+    if (!quiet) setRefreshing(true);
+    try {
+      const res = await fetch("/api/activity?limit=30");
+      if (res.ok) {
+        const data = (await res.json()) as { items?: FeedItem[] };
+        if (Array.isArray(data.items)) {
+          setItems(data.items);
+        }
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      if (!quiet) setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFeed(true);
+    const id = window.setInterval(() => {
+      void loadFeed(true);
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [loadFeed]);
+
+  const visibleItems = useMemo(() => {
+    if (kindFilter === "all") return items;
+    return items.filter((item) => item.kind === kindFilter);
+  }, [items, kindFilter]);
+
+  return (
+    <Card className="border-border/70 bg-card/70">
+      <CardHeader className="pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-[18px] font-medium">
+              <Activity className="size-4 text-primary" />
+              Live Studio Activity Feed
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Real-time task updates, specialist deliverables, worklogs, and OpenClaw gateway events.
+            </CardDescription>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 gap-1.5 text-xs"
+            disabled={isRefreshing}
+            onClick={() => void loadFeed(false)}
+          >
+            <RefreshCw className={cn("size-3.5", isRefreshing && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "task", label: "Tasks" },
+              { id: "artifact", label: "Deliverables" },
+              { id: "worklog", label: "Worklogs" },
+              { id: "blocker", label: "Blockers" },
+              { id: "gateway", label: "Gateway" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setKindFilter(tab.id)}
+              className={cn(
+                "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
+                kindFilter === tab.id
+                  ? "border-primary bg-primary/15 text-foreground"
+                  : "border-border/70 text-muted-foreground hover:bg-accent/50",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </CardHeader>
+      <CardContent>
+        {visibleItems.length === 0 ? (
+          <p className="py-4 text-xs text-muted-foreground">
+            No recent studio activity matching this filter.
+          </p>
+        ) : (
+          <div className="max-h-72 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60 bg-background/40">
+            {visibleItems.slice(0, 20).map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-start justify-between gap-2 px-3 py-2 text-xs hover:bg-accent/20"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded border border-border/70 bg-background/80 px-1.5 py-0.2 font-mono text-[10px] uppercase text-muted-foreground">
+                      {item.kind}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectAgent(item.agentId)}
+                      className="font-mono text-[11px] font-medium text-primary hover:underline"
+                    >
+                      @{item.agentId}
+                    </button>
+                    {item.taskId ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTask(item.taskId!)}
+                        className="truncate font-medium text-foreground hover:underline"
+                      >
+                        {item.title}
+                      </button>
+                    ) : (
+                      <span className="truncate font-medium text-foreground">
+                        {item.title}
+                      </span>
+                    )}
+                  </div>
+                  <p className="line-clamp-2 text-muted-foreground">
+                    {item.detail}
+                  </p>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  {formatRelativeTime(item.timestamp)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 function OpenClawUsageCostStrip(): ReactElement | null {

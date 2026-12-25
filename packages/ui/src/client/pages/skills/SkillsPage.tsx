@@ -95,15 +95,23 @@ export function SkillsPage({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorSkillId, setEditorSkillId] = useState("");
   const [editorAgentId, setEditorAgentId] = useState<string | undefined>(undefined);
+  const [editorCandidateAgents, setEditorCandidateAgents] = useState<
+    Array<{ id: string; label: string }>
+  >([]);
   const [editorPath, setEditorPath] = useState("");
   const [editorContent, setEditorContent] = useState("");
   const [isLoadingEditor, setIsLoadingEditor] = useState(false);
   const [isSavingEditor, setIsSavingEditor] = useState(false);
   const requestedAgentSkillsRef = useRef<Set<string>>(new Set());
 
-  const openSkillEditor = async (skillId: string, agentId?: string) => {
+  const openSkillEditor = async (
+    skillId: string,
+    agentId?: string,
+    candidateAgents: Array<{ id: string; label: string }> = [],
+  ) => {
     setEditorSkillId(skillId);
     setEditorAgentId(agentId);
+    setEditorCandidateAgents(candidateAgents);
     setEditorPath("");
     setEditorContent("");
     setEditorOpen(true);
@@ -415,6 +423,25 @@ export function SkillsPage({
                       <Badge variant="secondary" className="text-[11px]">
                         {skill.id}
                       </Badge>
+                      {skill.agents.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => {
+                            const firstAgentId = skill.agents[0]?.id;
+                            void openSkillEditor(
+                              skill.id,
+                              firstAgentId,
+                              skill.agents.map((a) => ({ id: a.id, label: a.label })),
+                            );
+                          }}
+                          title={`Edit ${skill.id}/SKILL.md`}
+                          aria-label={`Edit SKILL.md for ${skill.id}`}
+                        >
+                          <FileCode2 className="size-3.5" />
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         variant="ghost"
@@ -566,11 +593,34 @@ export function SkillsPage({
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>{`Edit SKILL.md — ${editorSkillId}`}</DialogTitle>
+            <DialogTitle>{`Edit SKILL.md — ${editorSkillId}${editorAgentId ? ` (@${editorAgentId})` : ""}`}</DialogTitle>
             <DialogDescription className="truncate font-mono text-xs">
               {editorPath || (editorAgentId ? `agent: ${editorAgentId}` : "global skill")}
             </DialogDescription>
           </DialogHeader>
+          {editorCandidateAgents.length > 1 ? (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-muted-foreground">Agent workspace:</span>
+              <select
+                aria-label="Select agent workspace for skill editing"
+                value={editorAgentId ?? ""}
+                onChange={(e) => {
+                  void openSkillEditor(
+                    editorSkillId,
+                    e.target.value,
+                    editorCandidateAgents,
+                  );
+                }}
+                className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+              >
+                {editorCandidateAgents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.label} (@{agent.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           {isLoadingEditor ? (
             <p className="py-6 text-sm text-muted-foreground">Loading SKILL.md...</p>
           ) : (

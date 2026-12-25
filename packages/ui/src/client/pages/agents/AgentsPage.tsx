@@ -19,8 +19,10 @@ interface AgentBudgetBreakdown {
   sessionsCount: number;
   totalChars: number;
   estimatedShareUsd: number;
+  todayEstimatedShareUsd?: number;
   dailyLimitUsd: number | null;
   monthlyLimitUsd: number | null;
+  overDailyCap?: boolean;
   overMonthlyCap: boolean;
 }
 
@@ -54,6 +56,7 @@ export function AgentsPage({
 }: AgentsPageProps): ReactElement {
   const [budgetSummary, setBudgetSummary] = useState<BudgetSummaryResponse | null>(null);
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const [dailyCapInput, setDailyCapInput] = useState<string>("");
   const [monthlyCapInput, setMonthlyCapInput] = useState<string>("");
   const [isSavingCap, setIsSavingCap] = useState(false);
 
@@ -76,18 +79,26 @@ export function AgentsPage({
   const handleSaveCap = async (agentId: string) => {
     setIsSavingCap(true);
     try {
-      const parsed = monthlyCapInput.trim() === "" ? null : Number.parseFloat(monthlyCapInput);
+      const parsedDaily =
+        dailyCapInput.trim() === "" ? null : Number.parseFloat(dailyCapInput);
+      const parsedMonthly =
+        monthlyCapInput.trim() === "" ? null : Number.parseFloat(monthlyCapInput);
       const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/budget`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          monthlyLimitUsd: parsed !== null && Number.isFinite(parsed) ? parsed : null,
+          dailyLimitUsd:
+            parsedDaily !== null && Number.isFinite(parsedDaily) ? parsedDaily : null,
+          monthlyLimitUsd:
+            parsedMonthly !== null && Number.isFinite(parsedMonthly)
+              ? parsedMonthly
+              : null,
         }),
       });
       if (!res.ok) {
         throw new Error("Failed to save budget cap.");
       }
-      toast.success(`Updated monthly cap for @${agentId}.`);
+      toast.success(`Updated budget caps for @${agentId}.`);
       setEditingAgentId(null);
       await loadBudgetSummary();
     } catch (error) {
@@ -123,19 +134,33 @@ export function AgentsPage({
                   className="rounded-lg border border-border/70 bg-background/40 px-3 py-2"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">{row.displayName}</span>
                       <span className="text-xs text-muted-foreground">
-                        {`${row.sessionsCount} sessions · ~$${row.estimatedShareUsd.toFixed(4)}`}
+                        {`${row.sessionsCount} sessions · 30d ~$${row.estimatedShareUsd.toFixed(4)} · today ~$${(row.todayEstimatedShareUsd ?? 0).toFixed(4)}`}
                       </span>
+                      {row.overDailyCap ? (
+                        <Badge variant="destructive" className="text-[10px]">
+                          Over Daily Cap
+                        </Badge>
+                      ) : null}
                       {row.overMonthlyCap ? (
                         <Badge variant="destructive" className="text-[10px]">
-                          Over Cap
+                          Over Monthly Cap
                         </Badge>
                       ) : null}
                     </div>
                     {editingAgentId === row.agentId ? (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.25"
+                          placeholder="USD/day"
+                          value={dailyCapInput}
+                          onChange={(e) => setDailyCapInput(e.target.value)}
+                          className="h-7 w-24 text-xs"
+                        />
                         <Input
                           type="number"
                           min="0"
@@ -172,14 +197,26 @@ export function AgentsPage({
                         className="h-7 px-2 text-xs"
                         onClick={() => {
                           setEditingAgentId(row.agentId);
+                          setDailyCapInput(
+                            row.dailyLimitUsd !== null ? String(row.dailyLimitUsd) : "",
+                          );
                           setMonthlyCapInput(
                             row.monthlyLimitUsd !== null ? String(row.monthlyLimitUsd) : "",
                           );
                         }}
                       >
-                        {row.monthlyLimitUsd !== null
-                          ? `Cap: $${row.monthlyLimitUsd.toFixed(2)}/mo`
-                          : "Set Cap"}
+                        {row.dailyLimitUsd !== null || row.monthlyLimitUsd !== null
+                          ? [
+                              row.dailyLimitUsd !== null
+                                ? `$${row.dailyLimitUsd.toFixed(2)}/d`
+                                : null,
+                              row.monthlyLimitUsd !== null
+                                ? `$${row.monthlyLimitUsd.toFixed(2)}/mo`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : "Set Caps"}
                       </Button>
                     )}
                   </div>

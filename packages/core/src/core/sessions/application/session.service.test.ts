@@ -83,6 +83,11 @@ describe("SessionService", () => {
     }
 
     expect(second.info.sessionId).not.toBe(first.info.sessionId);
+
+    const sessions = await service.listSessions(paths, "ceo");
+    const sessionIds = sessions.map((s) => s.sessionId);
+    expect(sessionIds).toContain(first.info.sessionId);
+    expect(sessionIds).toContain(second.info.sessionId);
   });
 
   it("auto-renames placeholder session titles from the first user message", async () => {

@@ -1978,7 +1978,7 @@ describe("OpenGoat UI server API", () => {
       session: { sessionKey: string };
     };
     expect(payload.project.name).toBe("tmp");
-    expect(payload.project.path).toBe("/tmp");
+    expect(payload.project.path).toBe(path.resolve("/tmp"));
     expect(payload.project.sessionRef.startsWith("project:")).toBe(true);
     expect(payload.session.sessionKey.startsWith("workspace:")).toBe(true);
   });
@@ -3111,6 +3111,255 @@ describe("OpenGoat UI server API", () => {
     });
     expect(worklogResponse.statusCode).toBe(200);
     expect(addTaskWorklog).toHaveBeenCalledWith("developer", "task-plan", "Initial draft complete");
+  });
+
+  it("creates new wiki pages via POST/PUT upsert and rejects unsafe traversal paths", async () => {
+    const uniqueHomeDir = `/tmp/opengoat-home-wiki-upsert-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    activeServer = await createOpenGoatUiServer({
+      logger: false,
+      attachFrontend: false,
+      service: createMockService({
+        homeDir: uniqueHomeDir,
+      }),
+    });
+
+    const createViaPut = await activeServer.inject({
+      method: "PUT",
+      url: "/api/wiki/page",
+      payload: {
+        path: "notes/2026-12-25-ceo.md",
+        content: "# Session Notes (ceo)\n\nKey decisions.",
+      },
+    });
+    expect(createViaPut.statusCode).toBe(200);
+    expect(createViaPut.json()).toMatchObject({
+      created: true,
+      page: {
+        path: "notes/2026-12-25-ceo",
+        title: "Session Notes (ceo)",
+      },
+    });
+
+    const readCreated = await activeServer.inject({
+      method: "GET",
+      url: "/api/wiki/page?path=notes%2F2026-12-25-ceo",
+    });
+    expect(readCreated.statusCode).toBe(200);
+    expect(readCreated.json()).toMatchObject({
+      page: {
+        path: "notes/2026-12-25-ceo",
+        content: "# Session Notes (ceo)\n\nKey decisions.",
+      },
+    });
+
+    const rejectTraversal = await activeServer.inject({
+      method: "POST",
+      url: "/api/wiki/page",
+      payload: {
+        path: "../outside-wiki",
+        content: "# Bad",
+      },
+    });
+    expect(rejectTraversal.statusCode).toBe(400);
+  });
+
+  it("preserves per-agent daily and monthly budget caps when updating UI settings", async () => {
+    const uniqueHomeDir = `/tmp/opengoat-home-budgets-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    activeServer = await createOpenGoatUiServer({
+      logger: false,
+      attachFrontend: false,
+      service: createMockService({
+        homeDir: uniqueHomeDir,
+        agents: [
+          {
+            id: "ceo",
+            displayName: "CEO",
+            workspaceDir: `${uniqueHomeDir}/workspaces/ceo`,
+            internalConfigDir: `${uniqueHomeDir}/agents/ceo`,
+          },
+        ],
+      }),
+    });
+
+    const setBudgetRes = await activeServer.inject({
+      method: "PUT",
+      url: "/api/agents/ceo/budget",
+      payload: {
+        dailyLimitUsd: 2.5,
+        monthlyLimitUsd: 35,
+      },
+    });
+    expect(setBudgetRes.statusCode).toBe(200);
+    expect(setBudgetRes.json()).toMatchObject({
+      agentId: "ceo",
+      budget: { dailyLimitUsd: 2.5, monthlyLimitUsd: 35 },
+    });
+
+    const saveSettingsRes = await activeServer.inject({
+      method: "POST",
+      url: "/api/settings",
+      payload: {
+        taskCronEnabled: false,
+        maxParallelFlows: 4,
+      },
+    });
+    expect(saveSettingsRes.statusCode).toBe(200);
+    expect(saveSettingsRes.json()).toMatchObject({
+      settings: {
+        taskCronEnabled: false,
+        maxParallelFlows: 4,
+        agentBudgets: {
+          ceo: { dailyLimitUsd: 2.5, monthlyLimitUsd: 35 },
+        },
+      },
+    });
+  });
+
+  it("supports task reassignment, media metadata updates, provider-aware skill editing, and automation toggles", async () => {
+    const uniqueHomeDir = `/tmp/opengoat-home-ops-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const assignTask = vi.fn<NonNullable<OpenClawUiService["assignTask"]>>(
+      async (_actorId, taskId, assignedTo) => ({
+        taskId,
+        createdAt: "2026-12-25T08:00:00.000Z",
+        updatedAt: "2026-12-25T09:00:00.000Z",
+        owner: "ceo",
+        assignedTo,
+        title: "Verify hide yield",
+        description: "Check waste factor",
+        status: "todo",
+        blockers: [],
+        artifacts: [],
+        worklog: [],
+      }),
+    );
+    const runTaskCronCycle = vi.fn<NonNullable<OpenClawUiService["runTaskCronCycle"]>>(
+      async () => ({
+        ranAt: "2026-12-25T09:05:00.000Z",
+        scannedTasks: 3,
+        todoTasks: 1,
+        doingTasks: 1,
+        blockedTasks: 0,
+        inactiveAgents: 0,
+        sent: 1,
+        failed: 0,
+        dispatches: [
+          {
+            kind: "todo",
+            targetAgentId: "ops-prep",
+            sessionRef: "agent:ops-prep:notifications",
+            taskId: "task-1",
+            ok: true,
+          },
+        ],
+      }),
+    );
+
+    await mkdir(path.resolve(uniqueHomeDir, "agents", "web-developer"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.resolve(uniqueHomeDir, "agents", "web-developer", "config.json"),
+      JSON.stringify({
+        id: "web-developer",
+        runtime: { provider: { id: "claude-code" } },
+      }),
+      "utf8",
+    );
+
+    activeServer = await createOpenGoatUiServer({
+      logger: false,
+      attachFrontend: false,
+      service: {
+        ...createMockService({ homeDir: uniqueHomeDir }),
+        assignTask,
+        runTaskCronCycle,
+      },
+    });
+
+    const assignRes = await activeServer.inject({
+      method: "POST",
+      url: "/api/tasks/task-yield/assign",
+      payload: {
+        actorId: "ceo",
+        assignedTo: "ops-prep",
+      },
+    });
+    expect(assignRes.statusCode).toBe(200);
+    expect(assignTask).toHaveBeenCalledWith("ceo", "task-yield", "ops-prep");
+
+    const uploadMediaRes = await activeServer.inject({
+      method: "POST",
+      url: "/api/media",
+      payload: {
+        filename: "tote.png",
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        caption: "Draft Tote",
+        tag: "general",
+      },
+    });
+    expect(uploadMediaRes.statusCode).toBe(200);
+    const uploadedFilename = (uploadMediaRes.json() as { item: { filename: string } }).item.filename;
+
+    const patchMediaRes = await activeServer.inject({
+      method: "PATCH",
+      url: `/api/media/${encodeURIComponent(uploadedFilename)}`,
+      payload: {
+        caption: "Signature Saddlebag Tote",
+        tag: "workshop",
+      },
+    });
+    expect(patchMediaRes.statusCode).toBe(200);
+    expect(patchMediaRes.json()).toMatchObject({
+      item: {
+        filename: uploadedFilename,
+        caption: "Signature Saddlebag Tote",
+        tag: "workshop",
+      },
+    });
+
+    const saveSkillRes = await activeServer.inject({
+      method: "PUT",
+      url: "/api/skills/content",
+      payload: {
+        skillId: "leather-web-stack",
+        agentId: "web-developer",
+        content: "# Leather Web Stack\n",
+      },
+    });
+    expect(saveSkillRes.statusCode).toBe(200);
+    const savedSkillPath = (saveSkillRes.json() as { path: string }).path;
+    expect(savedSkillPath).toContain(path.join(".claude", "skills", "leather-web-stack", "SKILL.md"));
+
+    const toggleAutoRes = await activeServer.inject({
+      method: "POST",
+      url: "/api/automations/toggle",
+      payload: { enabled: false },
+    });
+    expect(toggleAutoRes.statusCode).toBe(200);
+    expect(toggleAutoRes.json()).toMatchObject({ ok: true, enabled: false });
+
+    const runAutoRes = await activeServer.inject({
+      method: "POST",
+      url: "/api/automations/run",
+    });
+    expect(runAutoRes.statusCode).toBe(200);
+
+    const getAutoRes = await activeServer.inject({
+      method: "GET",
+      url: "/api/automations",
+    });
+    expect(getAutoRes.statusCode).toBe(200);
+    expect(getAutoRes.json()).toMatchObject({
+      taskCron: {
+        enabled: false,
+        lastCycle: {
+          scannedTasks: 3,
+          todoTasks: 1,
+          sent: 1,
+        },
+      },
+    });
   });
 });
 

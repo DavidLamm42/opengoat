@@ -123,6 +123,7 @@ export async function createOpenGoatUiServer(
     getVersionInfo,
     logs,
     auth,
+    taskCronScheduler,
   });
 
   if (attachFrontend) {
