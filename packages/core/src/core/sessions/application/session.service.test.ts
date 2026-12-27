@@ -147,6 +147,77 @@ describe("SessionService", () => {
     expect(sessions).toHaveLength(1);
     expect(sessions[0]?.title).toBe("New Session");
   });
+
+  it("keeps sessions continuous across days by default (reset.mode = never)", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "opengoat-session-continuous-"));
+    tempDirs.push(root);
+
+    let now = Date.parse("2026-12-20T12:00:00.000Z");
+    const service = new SessionService({
+      fileSystem: new NodeFileSystem(),
+      pathPort: new NodePathPort(),
+      nowMs: () => now
+    });
+    const paths = createPaths(root);
+    const sessionRef = "workspace:ceo-continuous";
+
+    const first = await service.prepareRunSession(paths, "ceo", {
+      sessionRef,
+      userMessage: "Day 1 message"
+    });
+    expect(first.enabled).toBe(true);
+    if (!first.enabled) {
+      return;
+    }
+
+    // Advance 7 days past multiple 4:00 AM boundaries
+    now = Date.parse("2026-12-27T12:00:00.000Z");
+
+    const second = await service.prepareRunSession(paths, "ceo", {
+      sessionRef,
+      userMessage: "Day 7 message"
+    });
+    expect(second.enabled).toBe(true);
+    if (!second.enabled) {
+      return;
+    }
+
+    expect(second.info.isNewSession).toBe(false);
+    expect(second.info.sessionId).toBe(first.info.sessionId);
+
+    const sessions = await service.listSessions(paths, "ceo");
+    expect(sessions).toHaveLength(1);
+    expect(sessions.some((s) => s.sessionKey.includes("-archive-"))).toBe(false);
+  });
+
+  it("does not chain -archive- suffixes when forceNew is called on an archived session", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "opengoat-session-archive-flat-"));
+    tempDirs.push(root);
+
+    const service = new SessionService({
+      fileSystem: new NodeFileSystem(),
+      pathPort: new NodePathPort(),
+      nowMs: createNowMs()
+    });
+    const paths = createPaths(root);
+    const archivedRef = "workspace:ceo-main-archive-12345678";
+
+    await service.prepareRunSession(paths, "ceo", {
+      sessionRef: archivedRef,
+      userMessage: "Reopened archived chat"
+    });
+    await service.prepareRunSession(paths, "ceo", {
+      sessionRef: archivedRef,
+      forceNew: true,
+      userMessage: "Rotated"
+    });
+
+    const sessions = await service.listSessions(paths, "ceo");
+    for (const s of sessions) {
+      const archiveMatches = s.sessionKey.match(/-archive-/g) ?? [];
+      expect(archiveMatches.length).toBeLessThanOrEqual(1);
+    }
+  });
 });
 
 function createNowMs(): () => number {

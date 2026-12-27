@@ -1,4 +1,4 @@
-export type SessionResetMode = "daily" | "idle";
+export type SessionResetMode = "never" | "daily" | "idle";
 
 export interface SessionResetPolicy {
   mode: SessionResetMode;
@@ -90,7 +90,7 @@ export const DEFAULT_SESSION_CONFIG: SessionConfig = {
   mainKey: "main",
   contextMaxChars: 12_000,
   reset: {
-    mode: "daily",
+    mode: "never",
     atHour: 4
   },
   pruning: {

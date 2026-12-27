@@ -949,6 +949,9 @@ function normalizeSessionSegment(value: string): string {
 }
 
 function isSessionFresh(updatedAt: number, reset: SessionConfig["reset"], nowMs: number): boolean {
+  if (reset.mode === "never") {
+    return true;
+  }
   const staleDaily =
     reset.mode === "daily" ? updatedAt < resolveMostRecentDailyReset(nowMs, normalizeHour(reset.atHour)) : false;
   const idleMinutes = resolveIdleMinutes(reset);
@@ -995,7 +998,14 @@ function mergeSessionConfig(base: SessionConfig, override?: Partial<SessionConfi
     mainKey: normalizeSessionSegment(override.mainKey ?? base.mainKey) || base.mainKey,
     contextMaxChars: clampPositive(override.contextMaxChars ?? base.contextMaxChars, base.contextMaxChars),
     reset: {
-      mode: reset.mode === "idle" ? "idle" : reset.mode === "daily" ? "daily" : base.reset.mode,
+      mode:
+        reset.mode === "never"
+          ? "never"
+          : reset.mode === "idle"
+            ? "idle"
+            : reset.mode === "daily"
+              ? "daily"
+              : base.reset.mode,
       atHour: normalizeHour(reset.atHour ?? base.reset.atHour),
       idleMinutes:
         typeof reset.idleMinutes === "number" && Number.isFinite(reset.idleMinutes) && reset.idleMinutes > 0
@@ -1193,12 +1203,13 @@ function archiveReplacedSession(
   if (alreadyIndexed) {
     return;
   }
+  const baseKey = sessionKey.replace(/-archive-[a-f0-9]{8}(?:-\d+)?(?:-archive-[a-f0-9]{8}(?:-\d+)?)*$/i, "");
   const suffix = oldSessionId.slice(0, 8);
-  let archiveKey = `${sessionKey}-archive-${suffix}`;
+  let archiveKey = `${baseKey}-archive-${suffix}`;
   let attempt = 1;
   while (archiveKey in sessions) {
     attempt += 1;
-    archiveKey = `${sessionKey}-archive-${suffix}-${attempt}`;
+    archiveKey = `${baseKey}-archive-${suffix}-${attempt}`;
   }
   sessions[archiveKey] = { ...existingEntry };
 }

@@ -109,7 +109,7 @@ export function renderInternalAgentConfig(
         mainKey: "main",
         contextMaxChars: 12_000,
         reset: {
-          mode: "daily",
+          mode: "never",
           atHour: 4,
         },
         pruning: {
