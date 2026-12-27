@@ -13,10 +13,11 @@ afterEach(() => {
 });
 
 describe("createVersionInfoProvider", () => {
-  it("marks update-available when a newer npm release exists", async () => {
+  it("marks update-available when a newer fork GitHub release exists", async () => {
     process.env.OPENGOAT_VERSION = "2026.2.9";
     mockVersionFetch({
-      npmLatest: "2026.2.10",
+      githubReleaseLatest: "v2026.2.10",
+      githubTagLatest: "v2026.2.10",
     });
 
     const getVersionInfo = createVersionInfoProvider();
@@ -24,8 +25,9 @@ describe("createVersionInfoProvider", () => {
 
     expect(info.status).toBe("update-available");
     expect(info.latestVersion).toBe("2026.2.10");
-    expect(info.latestSource).toBe("npm");
+    expect(info.latestSource).toBe("github-release");
     expect(info.updateAvailable).toBe(true);
+    expect(info.checkedSources).toEqual(["github-release", "github-tag"]);
   });
 
   it("falls back to GitHub tags when npm release is unavailable", async () => {
