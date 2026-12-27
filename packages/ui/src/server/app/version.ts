@@ -64,11 +64,6 @@ export function createVersionInfoProvider(): () => Promise<UiVersionInfo> {
         }
       };
 
-      if (OPENGOAT_GITHUB_REPOSITORY === "marian2js/opengoat") {
-        await checkSource("npm", async () => {
-          return fetchLatestPackageVersion(OPENGOAT_PACKAGE_NAME);
-        });
-      }
       await checkSource("github-release", async () => {
         return fetchLatestGitHubReleaseVersion(OPENGOAT_GITHUB_REPOSITORY);
       });
