@@ -1,4 +1,8 @@
 export { SkillService } from "./application/skill.service.js";
+export {
+  BundledSkillProvisioner,
+  type BundledSkillProvisionResult
+} from "./application/bundled-skill-provisioner.js";
 export type {
   AgentSkillsConfig,
   AgentSkillsLoadConfig,
