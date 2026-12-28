@@ -27,24 +27,25 @@ describe("createVersionInfoProvider", () => {
     expect(info.latestVersion).toBe("2026.2.10");
     expect(info.latestSource).toBe("github-release");
     expect(info.updateAvailable).toBe(true);
-    expect(info.checkedSources).toEqual(["github-release", "github-tag"]);
+    expect(info.checkedSources).toEqual(["github-release"]);
   });
 
-  it("falls back to GitHub tags when npm release is unavailable", async () => {
+  it("ignores inherited GitHub tags when no GitHub release is published", async () => {
     process.env.OPENGOAT_VERSION = "2026.2.10";
     mockVersionFetch({
       npmNotFound: true,
       githubReleaseNotFound: true,
-      githubTagLatest: "v2026.2.10",
+      githubTagLatest: "v2026.4.12",
     });
 
     const getVersionInfo = createVersionInfoProvider();
     const info = await getVersionInfo();
 
-    expect(info.status).toBe("latest");
-    expect(info.latestVersion).toBe("2026.2.10");
-    expect(info.latestSource).toBe("github-tag");
-    expect(info.updateAvailable).toBe(false);
+    expect(info.status).toBe("unknown");
+    expect(info.latestVersion).toBeNull();
+    expect(info.latestSource).toBeNull();
+    expect(info.updateAvailable).toBeNull();
+    expect(info.checkedSources).toEqual(["github-release"]);
   });
 
   it("marks local builds newer than released versions as ahead", async () => {

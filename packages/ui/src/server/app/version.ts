@@ -67,9 +67,6 @@ export function createVersionInfoProvider(): () => Promise<UiVersionInfo> {
       await checkSource("github-release", async () => {
         return fetchLatestGitHubReleaseVersion(OPENGOAT_GITHUB_REPOSITORY);
       });
-      await checkSource("github-tag", async () => {
-        return fetchLatestGitHubTagVersion(OPENGOAT_GITHUB_REPOSITORY);
-      });
 
       const latestCandidate = resolveLatestReleaseCandidate(candidates);
       const latestVersion = latestCandidate?.version ?? null;
