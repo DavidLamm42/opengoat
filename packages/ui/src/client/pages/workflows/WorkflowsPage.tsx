@@ -116,8 +116,15 @@ export function WorkflowsPage(): ReactElement {
         setRuns(Array.isArray(d.items) ? d.items : Array.isArray(d.runs) ? d.runs : []);
       }
       if (sigRes.ok) {
-        const d = (await sigRes.json()) as { signals?: SignalItem[] };
-        setSignals(Array.isArray(d.signals) ? d.signals : []);
+        const d = (await sigRes.json()) as {
+          signals?: SignalItem[] | { items?: SignalItem[] };
+        };
+        const items = Array.isArray(d.signals)
+          ? d.signals
+          : Array.isArray(d.signals?.items)
+            ? d.signals.items
+            : [];
+        setSignals(items);
       }
     } catch {
       toast.error("Failed to load workflow data.");
