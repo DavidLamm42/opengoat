@@ -1236,7 +1236,7 @@ describe("OpenGoat UI server API", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
-          version: "2026.2.10"
+          tag_name: "v2026.2.10"
         }),
         {
           status: 200,

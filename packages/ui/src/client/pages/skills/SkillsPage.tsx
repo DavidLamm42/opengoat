@@ -102,7 +102,46 @@ export function SkillsPage({
   const [editorContent, setEditorContent] = useState("");
   const [isLoadingEditor, setIsLoadingEditor] = useState(false);
   const [isSavingEditor, setIsSavingEditor] = useState(false);
+  const [bundleAgentId, setBundleAgentId] = useState("ceo");
+  const [isProvisioningBundled, setIsProvisioningBundled] = useState(false);
   const requestedAgentSkillsRef = useRef<Set<string>>(new Set());
+
+  const handleProvisionBundledSkills = async () => {
+    setIsProvisioningBundled(true);
+    try {
+      const res = await fetch("/api/skills/provision-bundled", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: bundleAgentId || "ceo" }),
+      });
+      const data = (await res.json()) as {
+        provisioned?: boolean;
+        createdPaths?: string[];
+        skippedPaths?: string[];
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to provision bundled skills.");
+      }
+      if (data.provisioned) {
+        toast.success(
+          `Provisioned ${data.createdPaths?.length ?? 0} bundled skill items into ${bundleAgentId}.`,
+        );
+        requestedAgentSkillsRef.current.delete(bundleAgentId);
+        await onLoadAgentSkills(bundleAgentId);
+      } else {
+        toast.info(`Bundled skills are already provisioned for ${bundleAgentId}.`);
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to provision bundled skills.",
+      );
+    } finally {
+      setIsProvisioningBundled(false);
+    }
+  };
 
   const openSkillEditor = async (
     skillId: string,
@@ -299,14 +338,47 @@ export function SkillsPage({
     <section className="space-y-4">
       <Card className="border-border/80 bg-card">
         <CardHeader>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Sparkles className="size-4 text-foreground" />
-              <CardTitle>Skills</CardTitle>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Sparkles className="size-4 text-foreground" />
+                <CardTitle>Skills</CardTitle>
+              </div>
+              <CardDescription>
+                Installed skills overview with aggregated agent coverage.
+              </CardDescription>
             </div>
-            <CardDescription>
-              Installed skills overview with aggregated agent coverage.
-            </CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={bundleAgentId}
+                onValueChange={setBundleAgentId}
+              >
+                <SelectTrigger className="h-8 w-[160px] text-xs">
+                  <SelectValue placeholder="Target agent" />
+                </SelectTrigger>
+                <SelectContent>
+                  {agents.map((agent) => (
+                    <SelectItem key={agent.id} value={agent.id}>
+                      {agent.displayName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isBusy || isProvisioningBundled}
+                onClick={() => {
+                  void handleProvisionBundledSkills();
+                }}
+              >
+                <Sparkles className="mr-1.5 size-3.5" />
+                {isProvisioningBundled
+                  ? "Installing..."
+                  : "Install Bundled Skills (42)"}
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent>

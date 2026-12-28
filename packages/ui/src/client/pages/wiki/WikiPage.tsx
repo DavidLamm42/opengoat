@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { FilePlus2, Save, Search } from "lucide-react";
 import { type ReactElement, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { MemoryArtifactsPanel } from "./MemoryArtifactsPanel";
 import type { WikiPageController } from "./useWikiPageController";
 import { normalizeWikiPath } from "./utils";
 
@@ -311,6 +312,9 @@ export function WikiPage({ controller }: WikiPageProps): ReactElement {
         ) : null}
           </>
         )}
+        <div className="pt-4">
+          <MemoryArtifactsPanel />
+        </div>
       </div>
     </section>
   );

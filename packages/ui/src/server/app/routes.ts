@@ -86,6 +86,16 @@ import {
 } from "./wiki.js";
 import { readSkillContent, writeSkillContent } from "./skills-editor.js";
 import {
+  createUiArtifact,
+  createUiMemory,
+  deleteUiMemory,
+  listUiArtifacts,
+  listUiMemories,
+  provisionBundledSkillsForAgent,
+  updateUiArtifact,
+  updateUiMemory,
+} from "./phase1-ops.js";
+import {
   deleteMediaItem,
   listMediaItems,
   readMediaFile,
@@ -2524,6 +2534,209 @@ export function registerApiRoutes(
         request.body.content,
         agentId,
       );
+    });
+  });
+
+  app.post<{
+    Body: {
+      agentId?: string;
+    };
+  }>("/api/skills/provision-bundled", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const rawAgentId = request.body?.agentId?.trim() || DEFAULT_AGENT_ID;
+      if (!/^[a-zA-Z0-9_-]+$/.test(rawAgentId)) {
+        reply.code(400);
+        return { error: "Invalid agentId." };
+      }
+      return await provisionBundledSkillsForAgent(
+        service.getHomeDir(),
+        rawAgentId,
+      );
+    });
+  });
+
+  app.get<{
+    Querystring: {
+      projectId?: string;
+      scope?: string;
+      category?: string;
+      objectiveId?: string;
+      specialistId?: string;
+    };
+  }>("/api/memories", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const memories = await listUiMemories(service.getHomeDir(), {
+        projectId: request.query?.projectId?.trim() || "default",
+        scope: request.query?.scope?.trim() as "project" | "objective" | undefined,
+        category: request.query?.category?.trim() as never,
+        objectiveId: request.query?.objectiveId?.trim() || undefined,
+        specialistId: request.query?.specialistId?.trim() || undefined,
+      });
+      return { memories };
+    });
+  });
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      scope?: string;
+      category?: string;
+      content?: string;
+      source?: string;
+      createdBy?: string;
+      confidence?: number;
+      userConfirmed?: boolean;
+      objectiveId?: string;
+      specialistId?: string;
+    };
+  }>("/api/memories", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const content = request.body?.content?.trim();
+      if (!content) {
+        reply.code(400);
+        return { error: "content is required." };
+      }
+      const memory = await createUiMemory(service.getHomeDir(), {
+        projectId: request.body?.projectId?.trim() || "default",
+        scope: (request.body?.scope?.trim() || "project") as "project" | "objective",
+        category: (request.body?.category?.trim() || "product_facts") as never,
+        content,
+        source: request.body?.source?.trim() || "manual",
+        createdBy: request.body?.createdBy?.trim() || "user",
+        confidence: request.body?.confidence,
+        userConfirmed: request.body?.userConfirmed,
+        objectiveId: request.body?.objectiveId?.trim() || undefined,
+        specialistId: request.body?.specialistId?.trim() || undefined,
+      });
+      reply.code(201);
+      return { memory };
+    });
+  });
+
+  app.patch<{
+    Params: { memoryId: string };
+    Body: {
+      content?: string;
+      confidence?: number;
+      userConfirmed?: boolean;
+      category?: string;
+    };
+  }>("/api/memories/:memoryId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const memoryId = request.params.memoryId?.trim();
+      if (!memoryId) {
+        reply.code(400);
+        return { error: "memoryId is required." };
+      }
+      const memory = await updateUiMemory(service.getHomeDir(), memoryId, {
+        content: request.body?.content,
+        confidence: request.body?.confidence,
+        userConfirmed: request.body?.userConfirmed,
+      });
+      if (!memory) {
+        reply.code(404);
+        return { error: "Memory not found." };
+      }
+      return { memory };
+    });
+  });
+
+  app.delete<{
+    Params: { memoryId: string };
+  }>("/api/memories/:memoryId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const memoryId = request.params.memoryId?.trim();
+      if (!memoryId) {
+        reply.code(400);
+        return { error: "memoryId is required." };
+      }
+      await deleteUiMemory(service.getHomeDir(), memoryId);
+      return { deleted: true, memoryId };
+    });
+  });
+
+  app.get<{
+    Querystring: {
+      projectId?: string;
+      status?: string;
+      objectiveId?: string;
+      runId?: string;
+    };
+  }>("/api/artifacts", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const page = await listUiArtifacts(service.getHomeDir(), {
+        projectId: request.query?.projectId?.trim() || "default",
+        status: request.query?.status?.trim() as never,
+        objectiveId: request.query?.objectiveId?.trim() || undefined,
+        runId: request.query?.runId?.trim() || undefined,
+      });
+      return page;
+    });
+  });
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      title?: string;
+      type?: string;
+      format?: string;
+      content?: string;
+      contentRef?: string;
+      summary?: string;
+      createdBy?: string;
+      objectiveId?: string;
+      runId?: string;
+      taskId?: string;
+    };
+  }>("/api/artifacts", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const title = request.body?.title?.trim();
+      if (!title) {
+        reply.code(400);
+        return { error: "title is required." };
+      }
+      const artifact = await createUiArtifact(service.getHomeDir(), {
+        projectId: request.body?.projectId?.trim() || "default",
+        title,
+        type: (request.body?.type?.trim() || "report") as never,
+        format: (request.body?.format?.trim() || "markdown") as never,
+        content: request.body?.content ?? "",
+        contentRef: request.body?.contentRef?.trim() || `manual/${Date.now()}`,
+        summary: request.body?.summary?.trim() || undefined,
+        createdBy: request.body?.createdBy?.trim() || "user",
+        objectiveId: request.body?.objectiveId?.trim() || undefined,
+        runId: request.body?.runId?.trim() || undefined,
+        taskId: request.body?.taskId?.trim() || undefined,
+      });
+      reply.code(201);
+      return { artifact };
+    });
+  });
+
+  app.patch<{
+    Params: { artifactId: string };
+    Body: {
+      title?: string;
+      content?: string;
+      summary?: string;
+    };
+  }>("/api/artifacts/:artifactId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const artifactId = request.params.artifactId?.trim();
+      if (!artifactId) {
+        reply.code(400);
+        return { error: "artifactId is required." };
+      }
+      const artifact = await updateUiArtifact(service.getHomeDir(), artifactId, {
+        title: request.body?.title,
+        content: request.body?.content,
+        summary: request.body?.summary,
+      });
+      if (!artifact) {
+        reply.code(404);
+        return { error: "Artifact not found." };
+      }
+      return { artifact };
     });
   });
 
