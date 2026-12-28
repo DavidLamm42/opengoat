@@ -96,6 +96,20 @@ import {
   updateUiMemory,
 } from "./phase1-ops.js";
 import {
+  archiveUiObjective,
+  createUiObjective,
+  createUiRun,
+  createUiSignal,
+  listUiObjectives,
+  listUiPlaybooks,
+  listUiRuns,
+  listUiSignals,
+  startUiPlaybook,
+  updateUiObjective,
+  updateUiRun,
+  updateUiSignal,
+} from "./workflow-ops.js";
+import {
   deleteMediaItem,
   listMediaItems,
   readMediaFile,
@@ -2737,6 +2751,230 @@ export function registerApiRoutes(
         return { error: "Artifact not found." };
       }
       return { artifact };
+    });
+  });
+
+  app.get<{ Querystring: { projectId?: string; status?: string } }>(
+    "/api/objectives",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const objectives = await listUiObjectives(service.getHomeDir(), {
+          projectId: request.query?.projectId?.trim() || "default",
+          status: request.query?.status?.trim() as never,
+        });
+        return { objectives };
+      });
+    },
+  );
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      title?: string;
+      goalType?: string;
+      summary?: string;
+      whyNow?: string;
+      successDefinition?: string;
+      timeframe?: string;
+      isPrimary?: boolean;
+    };
+  }>("/api/objectives", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const title = request.body?.title?.trim();
+      if (!title) {
+        reply.code(400);
+        return { error: "title is required." };
+      }
+      const objective = await createUiObjective(
+        service.getHomeDir(),
+        request.body?.projectId?.trim() || "default",
+        {
+          title,
+          goalType: request.body?.goalType?.trim() || "launch",
+          summary: request.body?.summary?.trim() || "",
+          whyNow: request.body?.whyNow?.trim() || undefined,
+          successDefinition: request.body?.successDefinition?.trim() || undefined,
+          timeframe: request.body?.timeframe?.trim() || undefined,
+        },
+      );
+      reply.code(201);
+      return { objective };
+    });
+  });
+
+  app.patch<{
+    Params: { objectiveId: string };
+    Body: {
+      title?: string;
+      summary?: string;
+      status?: string;
+      timeframe?: string;
+      successDefinition?: string;
+    };
+  }>("/api/objectives/:objectiveId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const objective = await updateUiObjective(
+        service.getHomeDir(),
+        request.params.objectiveId,
+        {
+          title: request.body?.title,
+          summary: request.body?.summary,
+          status: request.body?.status as never,
+          timeframe: request.body?.timeframe,
+          successDefinition: request.body?.successDefinition,
+        },
+      );
+      return { objective };
+    });
+  });
+
+  app.post<{ Params: { objectiveId: string } }>(
+    "/api/objectives/:objectiveId/archive",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const objective = await archiveUiObjective(
+          service.getHomeDir(),
+          request.params.objectiveId,
+        );
+        return { objective };
+      });
+    },
+  );
+
+  app.get("/api/playbooks", async (_request, reply) => {
+    return safeReply(reply, async () => {
+      return { playbooks: listUiPlaybooks() };
+    });
+  });
+
+  app.post<{
+    Params: { playbookId: string };
+    Body: { projectId?: string; objectiveId?: string; title?: string };
+  }>("/api/playbooks/:playbookId/start", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const run = await startUiPlaybook(
+        service.getHomeDir(),
+        request.params.playbookId,
+        request.body || {},
+      );
+      reply.code(201);
+      return { run };
+    });
+  });
+
+  app.get<{ Querystring: { projectId?: string; objectiveId?: string; status?: string } }>(
+    "/api/runs",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const page = await listUiRuns(service.getHomeDir(), {
+          projectId: request.query?.projectId?.trim() || "default",
+          objectiveId: request.query?.objectiveId?.trim() || undefined,
+          status: request.query?.status?.trim() as never,
+        });
+        return page;
+      });
+    },
+  );
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      objectiveId?: string;
+      playbookId?: string;
+      title?: string;
+      phase?: string;
+    };
+  }>("/api/runs", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const title = request.body?.title?.trim();
+      const objectiveId = request.body?.objectiveId?.trim();
+      if (!title || !objectiveId) {
+        reply.code(400);
+        return { error: "title and objectiveId are required." };
+      }
+      const run = await createUiRun(service.getHomeDir(), {
+        projectId: request.body?.projectId?.trim() || "default",
+        objectiveId,
+        playbookId: request.body?.playbookId?.trim() || undefined,
+        title,
+        startedFrom: "action",
+        phase: request.body?.phase?.trim() || "Research",
+      });
+      reply.code(201);
+      return { run };
+    });
+  });
+
+  app.patch<{
+    Params: { runId: string };
+    Body: { action?: string; status?: string; phase?: string; phaseSummary?: string };
+  }>("/api/runs/:runId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const run = await updateUiRun(
+        service.getHomeDir(),
+        request.params.runId,
+        request.body || {},
+      );
+      return { run };
+    });
+  });
+
+  app.get<{ Querystring: { projectId?: string; status?: string } }>(
+    "/api/signals",
+    async (request, reply) => {
+      return safeReply(reply, async () => {
+        const signals = await listUiSignals(service.getHomeDir(), {
+          projectId: request.query?.projectId?.trim() || "default",
+          status: request.query?.status?.trim() as never,
+        });
+        return { signals };
+      });
+    },
+  );
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      sourceType?: string;
+      signalType?: string;
+      title?: string;
+      summary?: string;
+      importance?: string;
+      evidence?: string;
+    };
+  }>("/api/signals", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const title = request.body?.title?.trim();
+      if (!title) {
+        reply.code(400);
+        return { error: "title is required." };
+      }
+      const signal = await createUiSignal(service.getHomeDir(), {
+        projectId: request.body?.projectId?.trim() || "default",
+        sourceType: (request.body?.sourceType?.trim() || "workspace") as never,
+        signalType: (request.body?.signalType?.trim() || "content-gap") as never,
+        title,
+        summary: request.body?.summary?.trim() || "",
+        importance: (request.body?.importance?.trim() || "medium") as never,
+        freshness: "fresh",
+        evidence: request.body?.evidence?.trim() || undefined,
+      });
+      reply.code(201);
+      return { signal };
+    });
+  });
+
+  app.patch<{
+    Params: { signalId: string };
+    Body: { action?: string; status?: string; objectiveId?: string };
+  }>("/api/signals/:signalId", async (request, reply) => {
+    return safeReply(reply, async () => {
+      const signal = await updateUiSignal(
+        service.getHomeDir(),
+        request.params.signalId,
+        request.body || {},
+      );
+      return { signal };
     });
   });
 

@@ -63,6 +63,7 @@ import {
 import { LogsPage } from "@/pages/logs/LogsPage";
 import { MediaPage } from "@/pages/media/MediaPage";
 import { AutomationsPage } from "@/pages/automations/AutomationsPage";
+import { WorkflowsPage } from "@/pages/workflows/WorkflowsPage";
 import {
   SettingsPage,
   type InactiveAgentNotificationTarget,
@@ -125,6 +126,7 @@ import {
   TerminalSquare,
   UsersRound,
   X,
+  Compass,
 } from "lucide-react";
 import type {
   ComponentType,
@@ -149,6 +151,7 @@ type PageView =
   | "skills"
   | "media"
   | "automations"
+  | "workflows"
   | "wiki"
   | "logs"
   | "settings";
@@ -798,6 +801,7 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
   { id: "skills", label: "Skills", icon: Sparkles },
   { id: "media", label: "Media", icon: ImageIcon },
   { id: "automations", label: "Automations", icon: Clock3 },
+  { id: "workflows", label: "Workflows", icon: Compass },
   { id: "wiki", label: "Wiki", icon: BookOpen },
   { id: "logs", label: "Logs", icon: TerminalSquare },
 ];
@@ -6133,6 +6137,10 @@ export function DashboardPage(): ReactElement {
                   />
                 ) : null}
 
+                {route.kind === "page" && route.view === "workflows" ? (
+                  <WorkflowsPage />
+                ) : null}
+
                 {route.kind === "page" && route.view === "wiki" ? (
                   <WikiPage controller={wikiController} />
                 ) : null}
@@ -7496,6 +7504,9 @@ function parseRoute(pathname: string, search = ""): AppRoute {
 
   if (normalized === "/automations") {
     return { kind: "page", view: "automations" };
+  }
+  if (normalized === "/workflows") {
+    return { kind: "page", view: "workflows" };
   }
 
   if (normalized === "/wiki") {
