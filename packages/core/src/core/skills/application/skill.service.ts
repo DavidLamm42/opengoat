@@ -794,6 +794,11 @@ export class SkillService {
       AGENT_SCOPED_STORE_DIR,
       agentId,
     );
+    const workspaceSkillsDir = this.pathPort.join(
+      paths.workspacesDir,
+      agentId,
+      "skills",
+    );
     const extraDirs = config.load.extraDirs.map(resolveUserPath);
     const sources: Array<{
       source: ResolvedSkill["source"];
@@ -809,6 +814,11 @@ export class SkillService {
         source: "managed",
         dir: agentScopedDir,
         enabled: config.includeManaged,
+      },
+      {
+        source: "workspace",
+        dir: workspaceSkillsDir,
+        enabled: config.includeWorkspace,
       },
       ...extraDirs.map((dir) => ({
         source: "extra" as const,
@@ -837,6 +847,7 @@ export class SkillService {
   private async loadSkillsFromDirectory(
     baseDir: string,
     source: ResolvedSkill["source"],
+    depth = 0,
   ): Promise<ResolvedSkill[]> {
     const skillDirs = await this.fileSystem.listDirectories(baseDir);
     const loaded: ResolvedSkill[] = [];
@@ -846,6 +857,14 @@ export class SkillService {
       const skillFilePath = this.pathPort.join(skillDir, "SKILL.md");
       const exists = await this.fileSystem.exists(skillFilePath);
       if (!exists) {
+        if (depth < 1 && !directoryName.startsWith(".")) {
+          const nested = await this.loadSkillsFromDirectory(
+            skillDir,
+            source,
+            depth + 1,
+          );
+          loaded.push(...nested);
+        }
         continue;
       }
 

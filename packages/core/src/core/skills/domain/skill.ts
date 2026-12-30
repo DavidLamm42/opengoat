@@ -1,6 +1,6 @@
 import { DEFAULT_AGENT_ID } from "../../domain/agent-id.js";
 
-export type SkillSource = "managed" | "extra";
+export type SkillSource = "managed" | "workspace" | "extra";
 export type SkillScope = "agent" | "global";
 
 export interface AgentSkillsLoadConfig {
@@ -17,6 +17,7 @@ export interface AgentSkillsPromptConfig {
 export interface AgentSkillsConfig {
   enabled?: boolean;
   includeManaged?: boolean;
+  includeWorkspace?: boolean;
   assigned?: string[];
   load?: AgentSkillsLoadConfig;
   prompt?: AgentSkillsPromptConfig;
@@ -91,6 +92,7 @@ export const DEFAULT_SKILLS_CONFIG: Required<Omit<AgentSkillsConfig, "load" | "p
 } = {
   enabled: true,
   includeManaged: true,
+  includeWorkspace: true,
   assigned: [],
   load: {
     extraDirs: []
@@ -109,6 +111,7 @@ export function resolveSkillsConfig(input: AgentSkillsConfig | undefined): typeo
   return {
     enabled: input?.enabled ?? DEFAULT_SKILLS_CONFIG.enabled,
     includeManaged: input?.includeManaged ?? DEFAULT_SKILLS_CONFIG.includeManaged,
+    includeWorkspace: input?.includeWorkspace ?? DEFAULT_SKILLS_CONFIG.includeWorkspace,
     assigned: Array.isArray(input?.assigned)
       ? [...new Set(input.assigned.map((value) => value.trim().toLowerCase()).filter(Boolean))]
       : DEFAULT_SKILLS_CONFIG.assigned,
