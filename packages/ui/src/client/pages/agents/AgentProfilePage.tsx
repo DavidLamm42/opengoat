@@ -137,6 +137,36 @@ export function AgentProfilePage({
   const [editingSkillContent, setEditingSkillContent] = useState<string>("");
   const [isLoadingSkillContent, setLoadingSkillContent] = useState(false);
   const [isSavingSkillContent, setSavingSkillContent] = useState(false);
+  const [resolvedSkillIds, setResolvedSkillIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const targetId = profile?.id ?? agentId;
+    if (!targetId) {
+      setResolvedSkillIds([]);
+      return;
+    }
+    void fetch(`/api/skills?agentId=${encodeURIComponent(targetId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { skills?: Array<{ id?: string }> } | null) => {
+        if (!active || !data || !Array.isArray(data.skills)) return;
+        const ids = data.skills
+          .map((skill) => skill?.id?.trim())
+          .filter((id): id is string => Boolean(id));
+        setResolvedSkillIds(ids);
+      })
+      .catch(() => {
+        if (active) setResolvedSkillIds([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [agentId, profile?.id]);
+
+  const displayedSkills =
+    profile && profile.skills.length > 0 ? profile.skills : resolvedSkillIds;
+  const showingResolvedFallback =
+    Boolean(profile && profile.skills.length === 0 && resolvedSkillIds.length > 0);
 
   const openAgentSkillEditor = async (skillId: string) => {
     setEditingSkillId(skillId);
@@ -682,10 +712,10 @@ export function AgentProfilePage({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-border/70 bg-background/60 p-3">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                    Assigned
+                    {showingResolvedFallback ? "Active" : "Assigned"}
                   </p>
                   <p className="mt-1 text-2xl font-semibold text-foreground">
-                    {profile.skills.length}
+                    {displayedSkills.length}
                   </p>
                 </div>
                 <div className="rounded-lg border border-border/70 bg-background/60 p-3">
@@ -693,18 +723,20 @@ export function AgentProfilePage({
                     Scope
                   </p>
                   <p className="mt-1 text-sm font-medium text-foreground">
-                    This agent only
+                    {showingResolvedFallback
+                      ? "Workspace & managed"
+                      : "This agent only"}
                   </p>
                 </div>
               </div>
 
               <div className="space-y-2">
                 <label className="text-xs uppercase tracking-wide text-muted-foreground">
-                  Assigned Skills
+                  {showingResolvedFallback ? "Active Skills" : "Assigned Skills"}
                 </label>
-                {profile.skills.length > 0 ? (
-                  <div className="grid gap-2">
-                    {profile.skills.map((skillId) => (
+                {displayedSkills.length > 0 ? (
+                  <div className="grid max-h-72 gap-2 overflow-y-auto pr-1">
+                    {displayedSkills.map((skillId) => (
                       <div
                         key={skillId}
                         className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2"
